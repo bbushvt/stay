@@ -37,3 +37,8 @@ tabs:
         - split: vertical
           size: 40
           children: [test, logs]
+
+# paste: optional. Image paste (see README "Pasting images"). Both keys are optional.
+#paste:
+#  max_size_mb: 20        # largest image accepted, 1-1024
+#  retention_hours: 24    # pasted files older than this are deleted (checked hourly)

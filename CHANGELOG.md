@@ -3,6 +3,30 @@
 Each release's notes are taken from the matching `## vX.Y.Z` section below and published as
 the GitHub release body (see `.github/workflows/release.yml`).
 
+## v0.5.0
+
+### Added
+- **Image paste.** Pasting an image into a terminal (Ctrl/Cmd-V) uploads it to the
+  workspace and types its file path into that terminal, followed by a space and no newline,
+  so Claude Code can read it. Text pastes are unchanged. Images are stored in `~/.stay/paste/`
+  (mode `0700`) as png, jpg, gif or webp, limited to 20 MB, and deleted after 24 hours
+  (checked at startup and hourly). A small note shows while uploading and on failure.
+- **`paste:` config section** with `max_size_mb` (default 20) and `retention_hours`
+  (default 24) in the layout file.
+- **`--debug` flag** logs debug-level messages, such as which pasted files were cleaned up.
+
+### Changed
+- **Websocket protocol v2.** Client→server binary frames now start with a type byte
+  (`0x00` input, `0x01` image), and `hello` carries `paste_max_bytes`. The frontend and
+  daemon ship in one binary, so nothing needs changing on your side.
+
+### Upgrading
+This is a frontend and daemon change inside the binary. A running daemon is never restarted
+by the module, so the new version takes effect the next time the daemon starts (for example
+after a workspace restart). Restarting the daemon ends running shells. To pin this release,
+set `ref=v0.5.0` in your template's `module "stay"` source (`stay_version` defaults to
+`latest`).
+
 ## v0.4.0
 
 ### Added

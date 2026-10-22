@@ -135,6 +135,30 @@ Once the **STAY** button opens the page:
   providing a layout file. See [Configure terminals and layout](#configure-terminals-and-layout)
   and the [module variations](#variations-each-one-independent).
 
+### Pasting images
+
+Claude Code reads the clipboard of the machine it runs on, which is your workspace, not your
+browser. To get around that, STAY intercepts an image paste (Ctrl/Cmd-V with an image on
+the clipboard), uploads it to the workspace and types its file path into the terminal for you,
+followed by one space and no newline. Claude Code accepts an image path in its prompt. Text
+pastes are unaffected. If the path contains spaces it is wrapped in double quotes.
+
+- **Where files go:** `~/.stay/paste/`, created with mode `0700`, named
+  `YYYYMMDD-HHMMSS-<random>.<png|jpg|gif|webp>`. Other image types are refused.
+- **Size limit:** 20 MB by default. Larger images are refused with a message in the pane and
+  nothing is typed into the terminal.
+- **Retention:** files older than 24 hours are deleted when the daemon starts and then hourly.
+- **Feedback:** a small "Uploading image…" note appears at the bottom right of the pane
+  while the upload runs, and an error note for a few seconds if it fails.
+
+Change the limits in the layout file (see [Configure terminals and layout](#configure-terminals-and-layout)):
+
+```yaml
+paste:
+  max_size_mb: 20        # 1-1024
+  retention_hours: 24    # at least 1
+```
+
 ---
 
 ## Coder module reference
@@ -325,6 +349,7 @@ from inside the machine it runs on.)
 |---|---|---|
 | `--listen` | `127.0.0.1:7681` | address to listen on. **Must be a loopback address**; STAY refuses anything else because it has no authentication |
 | `--config` | _(see below)_ | layout file. If given, it must exist |
+| `--debug` | off | log debug-level messages (for example which pasted images were cleaned up) |
 | `--version` | | print the version and exit |
 
 ### Running it in the background yourself

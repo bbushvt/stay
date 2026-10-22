@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/bbushvt/stay/internal/paste"
 	"github.com/bbushvt/stay/internal/terminal"
 )
 
@@ -85,10 +87,33 @@ type Layout struct {
 	Tabs      []Tab  `json:"tabs"`
 }
 
+// Paste tunes image paste (see internal/paste). Unset fields use the defaults.
+type Paste struct {
+	MaxSizeMB      *int `yaml:"max_size_mb"`     // largest accepted image, default 20
+	RetentionHours *int `yaml:"retention_hours"` // pasted files older than this are deleted, default 24
+}
+
+// MaxBytes is the size limit in bytes.
+func (p Paste) MaxBytes() int64 {
+	if p.MaxSizeMB == nil {
+		return paste.DefaultMaxBytes
+	}
+	return int64(*p.MaxSizeMB) << 20
+}
+
+// Retention is how long pasted files are kept.
+func (p Paste) Retention() time.Duration {
+	if p.RetentionHours == nil {
+		return paste.DefaultRetention
+	}
+	return time.Duration(*p.RetentionHours) * time.Hour
+}
+
 // Config is the parsed file.
 type Config struct {
 	Terminals []Terminal `yaml:"terminals"`
 	Tabs      []Tab      `yaml:"tabs"`
+	Paste     Paste      `yaml:"paste"`
 }
 
 // Default is used when no config file exists.
@@ -147,6 +172,12 @@ func DefaultPath() string {
 
 // Validate checks ids, references and split shapes.
 func (c *Config) Validate() error {
+	if v := c.Paste.MaxSizeMB; v != nil && (*v < 1 || *v > 1024) {
+		return fmt.Errorf("paste.max_size_mb must be between 1 and 1024, got %d", *v)
+	}
+	if v := c.Paste.RetentionHours; v != nil && *v < 1 {
+		return fmt.Errorf("paste.retention_hours must be at least 1, got %d", *v)
+	}
 	if len(c.Terminals) == 0 {
 		return fmt.Errorf("no terminals defined")
 	}

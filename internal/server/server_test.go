@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/bbushvt/stay/internal/config"
+	"github.com/bbushvt/stay/internal/paste"
 	"github.com/bbushvt/stay/internal/terminal"
 )
 
@@ -26,6 +27,11 @@ func newTestServer(t *testing.T) (*httptest.Server, *terminal.Session) {
 
 func newTestServerMgr(t *testing.T) (*httptest.Server, *terminal.Manager) {
 	t.Helper()
+	return newTestServerPaste(t, &paste.Store{Dir: t.TempDir(), MaxBytes: paste.DefaultMaxBytes})
+}
+
+func newTestServerPaste(t *testing.T, store *paste.Store) (*httptest.Server, *terminal.Manager) {
+	t.Helper()
 	dir := t.TempDir()
 	mgr, err := terminal.NewManager([]terminal.Def{
 		{ID: "main", Config: terminal.Config{Name: "Main", Shell: "/bin/sh", Dir: dir}},
@@ -36,7 +42,7 @@ func newTestServerMgr(t *testing.T) (*httptest.Server, *terminal.Manager) {
 	}
 	t.Cleanup(mgr.Close)
 	assets := fstest.MapFS{"index.html": {Data: []byte("<html>stay</html>")}}
-	ts := httptest.NewServer(New(mgr, config.Layout{Workspace: "ws", Tabs: []config.Tab{{Title: "T", Root: config.Node{Kind: "pane", Terminal: "main"}}}}, assets, "1.2.3").Handler())
+	ts := httptest.NewServer(New(mgr, config.Layout{Workspace: "ws", Tabs: []config.Tab{{Title: "T", Root: config.Node{Kind: "pane", Terminal: "main"}}}}, assets, "1.2.3", store).Handler())
 	t.Cleanup(ts.Close)
 	return ts, mgr
 }
@@ -114,7 +120,7 @@ func TestWebsocketHelloInputResize(t *testing.T) {
 	}
 
 	c.Write(ctx, websocket.MessageText, mustJSON(ClientMessage{Type: "resize", Cols: 100, Rows: 30}))
-	c.Write(ctx, websocket.MessageBinary, []byte("stty size; echo $((20+22))done\n"))
+	c.Write(ctx, websocket.MessageBinary, EncodeInput([]byte("stty size; echo $((20+22))done\n")))
 	readUntil(t, c, "30 100")
 	readUntil(t, c, "42done")
 }
@@ -122,7 +128,7 @@ func TestWebsocketHelloInputResize(t *testing.T) {
 func TestSecondClientSeesSameSession(t *testing.T) {
 	ts, _ := newTestServer(t)
 	a, b := dial(t, ts, "main"), dial(t, ts, "main")
-	a.Write(context.Background(), websocket.MessageBinary, []byte("echo shared-$((1+1))\n"))
+	a.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("echo shared-$((1+1))\n")))
 	readUntil(t, a, "shared-2")
 	readUntil(t, b, "shared-2")
 }
@@ -130,7 +136,7 @@ func TestSecondClientSeesSameSession(t *testing.T) {
 func TestDisconnectKeepsShellAlive(t *testing.T) {
 	ts, sess := newTestServer(t)
 	c := dial(t, ts, "main")
-	c.Write(context.Background(), websocket.MessageBinary, []byte("export KEEP=alive\n"))
+	c.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("export KEEP=alive\n")))
 	time.Sleep(100 * time.Millisecond)
 	c.Close(websocket.StatusNormalClosure, "bye")
 	time.Sleep(200 * time.Millisecond)
@@ -141,14 +147,14 @@ func TestDisconnectKeepsShellAlive(t *testing.T) {
 	default:
 	}
 	c2 := dial(t, ts, "main")
-	c2.Write(context.Background(), websocket.MessageBinary, []byte("echo state-$KEEP\n"))
+	c2.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("echo state-$KEEP\n")))
 	readUntil(t, c2, "state-alive")
 }
 
 func TestExitMessage(t *testing.T) {
 	ts, _ := newTestServer(t)
 	c := dial(t, ts, "main")
-	c.Write(context.Background(), websocket.MessageBinary, []byte("exit 3\n"))
+	c.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("exit 3\n")))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -218,7 +224,7 @@ func collectUntilSyncEnd(t *testing.T, c *websocket.Conn) (replay string) {
 func TestReconnectReplaysHistory(t *testing.T) {
 	ts, _ := newTestServer(t)
 	a := dial(t, ts, "main")
-	a.Write(context.Background(), websocket.MessageBinary, []byte("echo remembered-$((3+4))\n"))
+	a.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("echo remembered-$((3+4))\n")))
 	readUntil(t, a, "remembered-7")
 	a.Close(websocket.StatusNormalClosure, "bye")
 
@@ -248,10 +254,10 @@ func TestListTerminals(t *testing.T) {
 func TestTerminalsAreIndependent(t *testing.T) {
 	ts, _ := newTestServerMgr(t)
 	a, b := dial(t, ts, "main"), dial(t, ts, "other")
-	a.Write(context.Background(), websocket.MessageBinary, []byte("export WHO=main\n"))
-	b.Write(context.Background(), websocket.MessageBinary, []byte("export WHO=other\n"))
+	a.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("export WHO=main\n")))
+	b.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("export WHO=other\n")))
 	time.Sleep(100 * time.Millisecond)
-	a.Write(context.Background(), websocket.MessageBinary, []byte("echo who-$WHO\n"))
+	a.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("echo who-$WHO\n")))
 	readUntil(t, a, "who-main")
 }
 
@@ -289,7 +295,7 @@ func TestRestart(t *testing.T) {
 		t.Fatal("session was not replaced")
 	}
 	c := dial(t, ts, "main")
-	c.Write(context.Background(), websocket.MessageBinary, []byte("echo reborn\n"))
+	c.Write(context.Background(), websocket.MessageBinary, EncodeInput([]byte("echo reborn\n")))
 	readUntil(t, c, "reborn")
 }
 

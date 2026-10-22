@@ -95,6 +95,20 @@ body,
   padding: 4px 12px;
   cursor: pointer;
 }
+.term-toast {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  max-width: 60%;
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  background: rgba(22, 24, 29, 0.92);
+  pointer-events: none;
+}
+.term-toast.error {
+  color: #ff8a80;
+}
 .notice {
   padding: 24px;
 }

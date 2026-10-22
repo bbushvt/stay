@@ -7,6 +7,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { restartTerminal } from "./api";
 import { isMac, keyAction } from "./keys";
+import { decidePaste, encodeImage, encodeInput, pathInput } from "./paste";
 import { type ClientMessage, type ServerMessage, terminalSocketURL } from "./protocol";
 
 // `active` is whether this pane's tab is showing. Hidden terminals stay
@@ -16,6 +17,8 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
   const focusRef = useRef<() => void>(() => {});
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
+  // Image paste feedback: shown while uploading and briefly on failure.
+  const [pasteStatus, setPasteStatus] = useState<{ kind: "uploading" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     const el = host.current!;
@@ -69,6 +72,17 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
     // answer them again and the replies would be typed into the live PTY.
     let replaying = false;
 
+    // Uploads awaiting a paste_result/paste_error; the server answers in order.
+    let inflight = 0;
+    let pasteMax = 0;
+    let statusTimer: number | undefined;
+    const showError = (text: string) => {
+      setPasteStatus({ kind: "error", text });
+      window.clearTimeout(statusTimer);
+      statusTimer = window.setTimeout(() => setPasteStatus(null), 5000);
+    };
+    const sendInput = (bytes: Uint8Array) => ws?.readyState === WebSocket.OPEN && ws.send(encodeInput(bytes));
+
     const send = (m: ClientMessage) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
 
     const connect = () => {
@@ -84,7 +98,15 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
           return;
         }
         const msg = JSON.parse(ev.data) as ServerMessage;
-        if (msg.type === "sync" && msg.state === "start") {
+        if (msg.type === "hello") {
+          pasteMax = msg.paste_max_bytes ?? 0;
+        } else if (msg.type === "paste_result" || msg.type === "paste_error") {
+          inflight = Math.max(0, inflight - 1);
+          if (inflight === 0 && msg.type === "paste_result") setPasteStatus(null);
+          // Type the path only on success; nothing is ever written to the PTY on failure.
+          if (msg.type === "paste_result") sendInput(enc.encode(pathInput(msg.path)));
+          else showError(msg.message);
+        } else if (msg.type === "sync" && msg.state === "start") {
           // Server is replaying history: start from a clean screen (SPEC §5).
           replaying = true;
           term.reset();
@@ -102,6 +124,10 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
         }
       };
       sock.onclose = () => {
+        if (inflight > 0 && !disposed) {
+          inflight = 0;
+          showError("image upload interrupted");
+        }
         if (disposed || exited || ws !== sock) return;
         const delay = Math.min(500 * 2 ** retry++, 10000);
         retryTimer = window.setTimeout(connect, delay);
@@ -110,12 +136,35 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
     connect();
 
     const subs = [
-      term.onData((d) => !replaying && ws?.readyState === WebSocket.OPEN && ws.send(enc.encode(d))),
+      term.onData((d) => !replaying && ws?.readyState === WebSocket.OPEN && ws.send(encodeInput(enc.encode(d)))),
       term.onBinary((d) => {
-        if (!replaying && ws?.readyState === WebSocket.OPEN) ws.send(Uint8Array.from(d, (c) => c.charCodeAt(0)));
+        if (!replaying && ws?.readyState === WebSocket.OPEN) ws.send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0))));
       }),
       term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows })),
     ];
+
+    // Image paste. Runs in the capture phase so that, for an image, xterm's own
+    // paste handler never sees the event; text pastes fall through untouched.
+    // The event fires on the terminal that has focus, so this is the right one.
+    const onPaste = (e: ClipboardEvent) => {
+      const d = decidePaste(e.clipboardData?.items, pasteMax);
+      if (d.action === "default") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (d.action === "reject") return showError(d.message);
+      if (ws?.readyState !== WebSocket.OPEN) return showError("not connected");
+      inflight++;
+      window.clearTimeout(statusTimer);
+      setPasteStatus({ kind: "uploading", text: "Uploading image…" });
+      void d.file
+        .arrayBuffer()
+        .then((buf) => ws?.send(encodeImage(d.file.type, new Uint8Array(buf))))
+        .catch(() => {
+          inflight = Math.max(0, inflight - 1);
+          showError("could not read the pasted image");
+        });
+    };
+    el.addEventListener("paste", onPaste, true);
 
     const ro = new ResizeObserver(doFit);
     ro.observe(el);
@@ -123,6 +172,8 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
     return () => {
       disposed = true;
       window.clearTimeout(retryTimer);
+      el.removeEventListener("paste", onPaste, true);
+      window.clearTimeout(statusTimer);
       ro.disconnect();
       subs.forEach((s) => s.dispose());
       ws?.close();
@@ -142,6 +193,11 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
   return (
     <div className="term">
       <div ref={host} className="term-host" />
+      {pasteStatus && (
+        <div className={`term-toast ${pasteStatus.kind}`} role="status">
+          {pasteStatus.text}
+        </div>
+      )}
       {exitCode !== null && (
         <div className="term-exited">
           <span>process exited with code {exitCode}</span>

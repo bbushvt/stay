@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/bbushvt/stay/internal/config"
+	"github.com/bbushvt/stay/internal/paste"
 	"github.com/bbushvt/stay/internal/terminal"
 )
 
@@ -30,6 +31,7 @@ const (
 // Server routes HTTP requests to sessions and static assets.
 type Server struct {
 	terms   *terminal.Manager
+	pastes  *paste.Store
 	layout  config.Layout
 	assets  fs.FS
 	version string
@@ -37,8 +39,9 @@ type Server struct {
 
 // New builds a Server. assets is the frontend root (index.html at its top level);
 // version is the daemon's release version, shown in the UI's About dialog.
-func New(terms *terminal.Manager, layout config.Layout, assets fs.FS, version string) *Server {
-	return &Server{terms: terms, layout: layout, assets: assets, version: version}
+// pastes receives images pasted into terminals.
+func New(terms *terminal.Manager, layout config.Layout, assets fs.FS, version string, pastes *paste.Store) *Server {
+	return &Server{terms: terms, pastes: pastes, layout: layout, assets: assets, version: version}
 }
 
 // Handler returns the HTTP handler.
@@ -100,7 +103,8 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		return // Accept already replied
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(maxMessageBytes)
+	// Room for the largest image plus its frame header.
+	c.SetReadLimit(max(maxMessageBytes, s.pastes.MaxBytes+1<<10))
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -109,7 +113,7 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	defer sub.Close()
 
 	if err := write(ctx, c, websocket.MessageText, mustJSON(helloMessage{
-		Type: "hello", Version: ProtocolVersion, ID: id, Name: sess.Name,
+		Type: "hello", Version: ProtocolVersion, ID: id, Name: sess.Name, PasteMaxBytes: s.pastes.MaxBytes,
 	})); err != nil {
 		return
 	}
@@ -132,7 +136,7 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		defer cancel()
-		readLoop(ctx, c, sess)
+		s.readLoop(ctx, c, sess)
 	}()
 
 	ping := time.NewTicker(pingInterval)
@@ -172,7 +176,7 @@ func finish(ctx context.Context, c *websocket.Conn, sess *terminal.Session) {
 	}
 }
 
-func readLoop(ctx context.Context, c *websocket.Conn, sess *terminal.Session) {
+func (s *Server) readLoop(ctx context.Context, c *websocket.Conn, sess *terminal.Session) {
 	for {
 		typ, data, err := c.Read(ctx)
 		if err != nil {
@@ -180,8 +184,26 @@ func readLoop(ctx context.Context, c *websocket.Conn, sess *terminal.Session) {
 		}
 		switch typ {
 		case websocket.MessageBinary:
-			if _, err := sess.Write(data); err != nil {
-				return
+			kind, mime, payload, err := DecodeFrame(data)
+			if err != nil {
+				continue
+			}
+			switch kind {
+			case frameInput:
+				if _, err := sess.Write(payload); err != nil {
+					return
+				}
+			case frameImage:
+				var reply any
+				if path, err := s.pastes.Save(mime, payload); err != nil {
+					log.Printf("paste %q: %v", sess.Name, err)
+					reply = pasteErrorMessage{Type: "paste_error", Message: err.Error()}
+				} else {
+					reply = pasteResultMessage{Type: "paste_result", Path: path}
+				}
+				if err := write(ctx, c, websocket.MessageText, mustJSON(reply)); err != nil {
+					return
+				}
 			}
 		case websocket.MessageText:
 			var m ClientMessage

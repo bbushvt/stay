@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bbushvt/stay/internal/config"
+	"github.com/bbushvt/stay/internal/paste"
 	"github.com/bbushvt/stay/internal/server"
 	"github.com/bbushvt/stay/internal/terminal"
 	"github.com/bbushvt/stay/web"
@@ -28,6 +29,7 @@ var version = "dev"
 func main() {
 	listen := flag.String("listen", "127.0.0.1:7681", "loopback address to listen on")
 	configPath := flag.String("config", "", "layout file (default ~/.config/stay/layout.yaml, else built-in layout)")
+	debug := flag.Bool("debug", false, "log debug-level messages")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -50,14 +52,24 @@ func main() {
 	}
 	defer terms.Close()
 
+	pasteDir, err := paste.DefaultDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	store := &paste.Store{Dir: pasteDir, MaxBytes: cfg.Paste.MaxBytes(), Retention: cfg.Paste.Retention()}
+	if *debug {
+		store.Debugf = func(format string, args ...any) { log.Printf("debug: "+format, args...) }
+	}
+
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(terms, cfg.Layout(os.Getenv), web.Assets(), version).Handler(),
+		Handler:           server.New(terms, cfg.Layout(os.Getenv), web.Assets(), version, store).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go store.Run(ctx, func(err error) { log.Printf("paste cleanup: %v", err) })
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

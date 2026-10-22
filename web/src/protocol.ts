@@ -3,9 +3,11 @@
 export type ClientMessage = { type: "resize"; cols: number; rows: number; redraw?: boolean };
 
 export type ServerMessage =
-  | { type: "hello"; version: number; id: string; name: string }
+  | { type: "hello"; version: number; id: string; name: string; paste_max_bytes?: number }
   | { type: "sync"; state: "start" | "end" }
-  | { type: "exit"; code: number };
+  | { type: "exit"; code: number }
+  | { type: "paste_result"; path: string }
+  | { type: "paste_error"; message: string };
 
 export function terminalSocketURL(id: string): string {
   // Relative to the page so it works behind any proxy path prefix.

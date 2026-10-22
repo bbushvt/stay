@@ -45,14 +45,17 @@ web/dist/.gitkeep           placeholder so go:embed compiles before the frontend
 docs/SPEC.md                this file
 ```
 
-## 3. Websocket protocol (v1)
+## 3. Websocket protocol (v2)
 
 Endpoint: `GET /ws/terminals/{id}` upgraded to websocket. One websocket per terminal.
 The id is the terminal's stable name/slug. Unknown id → HTTP 404 before upgrade.
 
 Framing:
-- **Binary frames** = raw terminal bytes. Server→client: PTY output. Client→server: input
-  (keystrokes, paste), written verbatim to the PTY.
+- **Binary frames.** Server→client: raw PTY output. Client→server: the first byte is a
+  type. `0x00` + bytes = terminal input (keystrokes, text paste), written verbatim to the PTY.
+  `0x01` + `mimeLen` (1 byte) + MIME string + bytes = a pasted image; the server stores it
+  under `~/.stay/paste/` and replies with `paste_result` or `paste_error`. Unknown type
+  bytes are ignored.
 - **Text frames** = JSON control messages, each an object with a `type` field. Unknown
   types are ignored (forward compatibility).
 
@@ -66,9 +69,11 @@ Framing:
 
 | type | fields | meaning |
 |---|---|---|
-| `hello` | `version` (int), `id`, `name` | First message after upgrade. |
+| `hello` | `version` (int), `id`, `name`, `paste_max_bytes` (int) | First message after upgrade. |
 | `sync` | `state`: `"start"` \| `"end"` | Brackets the replay of past output (milestone 2). Binary frames between start and end are history; after end they are live. Client resets its terminal on `start`. |
 | `exit` | `code` (int) | Child process exited. Server then closes the socket normally. |
+| `paste_result` | `path` | Absolute path of the image just stored; the client types it into the terminal. |
+| `paste_error` | `message` | The image was refused (too large, unsupported type, disk error). Nothing is written to the PTY. |
 
 Rules:
 - Messages on one socket are ordered. Binary data that follows `sync:end` is live output;
@@ -130,7 +135,8 @@ Looked up in order: `--config <path>` (must exist), `$XDG_CONFIG_HOME/stay/layou
 (usually `~/.config/stay/layout.yaml`), else a built-in layout (Claude / Dev + Test). A file
 that exists but is invalid stops the daemon with a message naming the problem; unknown
 fields are errors so typos don't silently do nothing. Changes need a daemon restart (which
-ends the running shells, see R6). A full annotated example is `examples/layout.yaml`.
+ends the running shells, see R6). A full annotated example is `examples/layout.yaml`. An optional `paste:` section sets
+`max_size_mb` (default 20) and `retention_hours` (default 24) for image paste.
 
 ```yaml
 terminals:                    # each id is used in URLs: no slashes/spaces

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func parse(t *testing.T, s string) (*Config, error) {
@@ -225,5 +226,28 @@ func TestLayoutJSONIncludesSize(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"terminal":"a","size":30`) || strings.Count(string(b), `"size"`) != 1 {
 		t.Fatalf("unexpected JSON: %s", b)
+	}
+}
+
+func TestPasteSettings(t *testing.T) {
+	base := "terminals: [{id: a}]\ntabs: [{title: A, root: a}]\n"
+	c, err := Parse(strings.NewReader(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Paste.MaxBytes() != 20<<20 || c.Paste.Retention() != 24*time.Hour {
+		t.Errorf("defaults = %d, %v", c.Paste.MaxBytes(), c.Paste.Retention())
+	}
+	c, err = Parse(strings.NewReader(base + "paste: {max_size_mb: 5, retention_hours: 2}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Paste.MaxBytes() != 5<<20 || c.Paste.Retention() != 2*time.Hour {
+		t.Errorf("set = %d, %v", c.Paste.MaxBytes(), c.Paste.Retention())
+	}
+	for _, bad := range []string{"max_size_mb: 0", "max_size_mb: 5000", "retention_hours: 0", "retention: 5"} {
+		if _, err := Parse(strings.NewReader(base + "paste: {" + bad + "}\n")); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
 	}
 }

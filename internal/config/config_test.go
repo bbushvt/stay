@@ -52,24 +52,26 @@ func TestDefaultIsValid(t *testing.T) {
 
 func TestValidationErrors(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
-		"empty":        {"", "empty"},
-		"no terminals": {"tabs: [{title: a, root: x}]", "no terminals"},
-		"no tabs":      {"terminals: [{id: a}]", "no tabs"},
-		"dup id":       {"terminals: [{id: a}, {id: a}]\ntabs: [{title: t, root: a}]", "duplicate"},
-		"missing id":   {"terminals: [{name: a}]\ntabs: [{title: t, root: a}]", "id is required"},
-		"bad id":       {"terminals: [{id: 'a b'}]\ntabs: [{title: t, root: 'a b'}]", "may not contain"},
-		"unknown ref":  {"terminals: [{id: a}]\ntabs: [{title: t, root: b}]", `unknown terminal "b"`},
-		"no title":     {"terminals: [{id: a}]\ntabs: [{root: a}]", "title is required"},
-		"bad split":    {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: diagonal, children: [a, b]}}]", "horizontal"},
-		"one child":    {"terminals: [{id: a}]\ntabs: [{title: t, root: {split: horizontal, children: [a]}}]", "at least 2"},
-		"pane+split":   {"terminals: [{id: a}]\ntabs: [{title: t, root: {pane: a, split: horizontal}}]", "exactly one"},
-		"used twice":   {"terminals: [{id: a}]\ntabs: [{title: t, root: a}, {title: u, root: a}]", "once"},
-		"size 0":       {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 0}, b]}}]", "greater than 0"},
-		"size 100":     {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 100}, b]}}]", "less than 100"},
-		"size on root": {"terminals: [{id: a}]\ntabs: [{title: t, root: {pane: a, size: 50}}]", "child of a split"},
-		"sizes != 100": {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 30}, {pane: b, size: 30}]}}]", "add up to 100"},
-		"no room":      {"terminals: [{id: a},{id: b},{id: c}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 60}, {pane: b, size: 40}, c]}}]", "no room"},
-		"typo field":   {"terminals: [{id: a, comand: ls}]\ntabs: [{title: t, root: a}]", "comand"},
+		"empty":               {"", "empty"},
+		"no terminals":        {"tabs: [{title: a, root: x}]", "no terminals"},
+		"no tabs":             {"terminals: [{id: a}]", "no tabs"},
+		"dup id":              {"terminals: [{id: a}, {id: a}]\ntabs: [{title: t, root: a}]", "duplicate"},
+		"missing id":          {"terminals: [{name: a}]\ntabs: [{title: t, root: a}]", "id is required"},
+		"bad id":              {"terminals: [{id: 'a b'}]\ntabs: [{title: t, root: 'a b'}]", "may not contain"},
+		"unknown ref":         {"terminals: [{id: a}]\ntabs: [{title: t, root: b}]", `unknown terminal "b"`},
+		"no title":            {"terminals: [{id: a}]\ntabs: [{root: a}]", "title is required"},
+		"bad split":           {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: diagonal, children: [a, b]}}]", "horizontal"},
+		"one child":           {"terminals: [{id: a}]\ntabs: [{title: t, root: {split: horizontal, children: [a]}}]", "at least 2"},
+		"pane+split":          {"terminals: [{id: a}]\ntabs: [{title: t, root: {pane: a, split: horizontal}}]", "exactly one"},
+		"used twice":          {"terminals: [{id: a}]\ntabs: [{title: t, root: a}, {title: u, root: a}]", "once"},
+		"size 0":              {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 0}, b]}}]", "greater than 0"},
+		"size 100":            {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 100}, b]}}]", "less than 100"},
+		"size on root":        {"terminals: [{id: a}]\ntabs: [{title: t, root: {pane: a, size: 50}}]", "child of a split"},
+		"sizes != 100":        {"terminals: [{id: a},{id: b}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 30}, {pane: b, size: 30}]}}]", "add up to 100"},
+		"no room":             {"terminals: [{id: a},{id: b},{id: c}]\ntabs: [{title: t, root: {split: horizontal, children: [{pane: a, size: 60}, {pane: b, size: 40}, c]}}]", "no room"},
+		"wait_for no command": {"terminals: [{id: a, wait_for: claude}]\ntabs: [{title: t, root: a}]", "needs a command"},
+		"wait_for bad chars":  {"terminals: [{id: a, command: x, wait_for: 'a b; rm'}]\ntabs: [{title: t, root: a}]", "program name"},
+		"typo field":          {"terminals: [{id: a, comand: ls}]\ntabs: [{title: t, root: a}]", "comand"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -141,6 +143,14 @@ func TestDefsAndLayout(t *testing.T) {
 	}
 	if l := c.Layout(getenv); l.Workspace != "ws1" || len(l.Tabs) != 2 {
 		t.Fatalf("layout: %+v", l)
+	}
+
+	c3, err := parse(t, "terminals: [{id: w, command: claude, wait_for: claude}]\ntabs: [{title: t, root: w}]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d3, _ := c3.Defs(getenv); d3[0].WaitFor != "claude" {
+		t.Errorf("wait_for not passed to terminal config: %+v", d3[0])
 	}
 
 	// Name falls back to id.

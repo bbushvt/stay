@@ -4,8 +4,11 @@ package terminal
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,6 +21,12 @@ import (
 var subscriberQueue = 256
 
 var osGetenv = os.Getenv
+
+// How long, and how often, a WaitFor terminal looks for its program.
+var (
+	waitTimeout = 5 * time.Minute
+	waitPoll    = time.Second
+)
 
 var redrawNudgeDelay = 50 * time.Millisecond
 
@@ -33,6 +42,10 @@ type Config struct {
 	// Command, if set, is typed into the shell after it starts, so quitting it
 	// leaves a usable prompt rather than a dead terminal.
 	Command string
+	// WaitFor, if set, names a program Command needs. The shell waits (up to
+	// waitTimeout) for it to appear on PATH before running Command, so a
+	// terminal created before a tool finishes installing still starts it.
+	WaitFor string
 	Env     []string // extra KEY=VALUE entries appended to the environment
 	Cols    uint16
 	Rows    uint16
@@ -113,7 +126,7 @@ func Start(cfg Config) (*Session, error) {
 	go s.readLoop()
 	if cfg.Command != "" {
 		// The tty buffers this until the shell reads its first line.
-		_, _ = ptmx.Write([]byte(cfg.Command + "\n"))
+		_, _ = ptmx.Write([]byte(startupLine(cfg) + "\n"))
 	}
 	return s, nil
 }
@@ -242,4 +255,20 @@ func (s *Session) Close() {
 	if s.cmd.Process != nil {
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGHUP)
 	}
+}
+
+// startupLine is the text typed into the shell for cfg.Command. With WaitFor
+// it is prefixed by a POSIX loop that polls PATH inside the shell itself, so
+// the check sees the same PATH, aliases and functions the command will. On
+// timeout the command runs anyway and reports its own "not found".
+func startupLine(cfg Config) string {
+	if cfg.WaitFor == "" {
+		return cfg.Command
+	}
+	prog := "'" + strings.ReplaceAll(cfg.WaitFor, "'", `'\''`) + "'"
+	secs := strconv.FormatFloat(waitPoll.Seconds(), 'f', -1, 64)
+	tries := int(waitTimeout / waitPoll)
+	return fmt.Sprintf("if ! command -v %[1]s >/dev/null 2>&1; then echo \"stay: waiting for \"%[1]s\"...\"; "+
+		"stay_n=0; while ! command -v %[1]s >/dev/null 2>&1 && [ \"$stay_n\" -lt %[3]d ]; do sleep %[2]s; stay_n=$((stay_n+1)); done; unset stay_n; fi; %[4]s",
+		prog, secs, tries, cfg.Command)
 }

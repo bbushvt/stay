@@ -2,6 +2,8 @@ package terminal
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -187,4 +189,65 @@ func TestStartupCommandThenPrompt(t *testing.T) {
 	// Shell is still usable afterwards.
 	s.Write([]byte("echo still-here\n"))
 	waitFor(t, sub, "still-here")
+}
+
+func TestWaitForProgramAppearingLate(t *testing.T) {
+	old := waitPoll
+	waitPoll = 100 * time.Millisecond
+	defer func() { waitPoll = old }()
+
+	bin := t.TempDir()
+	s, err := Start(Config{
+		Name: "t", Shell: "/bin/sh", Dir: t.TempDir(),
+		Command: "latetool arg",
+		WaitFor: "latetool",
+		Env:     []string{"PATH=" + bin + ":" + os.Getenv("PATH")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sub := s.Subscribe()
+	defer sub.Close()
+	waitFor(t, sub, "waiting for latetool")
+
+	// Install the tool after the terminal exists: the command must then run.
+	script := "#!/bin/sh\necho ran-late-$1\n"
+	if err := os.WriteFile(filepath.Join(bin, "latetool"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, sub, "ran-late-arg")
+}
+
+func TestWaitForTimeoutStillRunsCommand(t *testing.T) {
+	oldPoll, oldTimeout := waitPoll, waitTimeout
+	waitPoll, waitTimeout = 50*time.Millisecond, 200*time.Millisecond
+	defer func() { waitPoll, waitTimeout = oldPoll, oldTimeout }()
+
+	s, err := Start(Config{Name: "t", Shell: "/bin/sh", Dir: t.TempDir(), Command: "echo ran-anyway", WaitFor: "no-such-tool-xyz"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sub := s.Subscribe()
+	defer sub.Close()
+	waitFor(t, sub, "ran-anyway")
+}
+
+func TestWaitForAlreadyPresentDoesNotWait(t *testing.T) {
+	s, err := Start(Config{Name: "t", Shell: "/bin/sh", Dir: t.TempDir(), Command: "echo go-$((1+1))", WaitFor: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sub := s.Subscribe()
+	defer sub.Close()
+	waitFor(t, sub, "go-2")
+}
+
+func TestStartupLineQuotesWaitFor(t *testing.T) {
+	got := startupLine(Config{Command: "x", WaitFor: "a'b"})
+	if !strings.Contains(got, `'a'\''b'`) {
+		t.Errorf("wait_for not shell-quoted: %s", got)
+	}
 }

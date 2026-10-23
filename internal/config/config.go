@@ -24,7 +24,13 @@ type Terminal struct {
 	Name    string `yaml:"name"`
 	Dir     string `yaml:"dir"`
 	Command string `yaml:"command"`
+	// WaitFor names a program that Command needs; the shell waits for it to
+	// appear on PATH first (see terminal.Config.WaitFor).
+	WaitFor string `yaml:"wait_for"`
 }
+
+// waitForChars is the alphabet of a wait_for program name or path.
+const waitForChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+/-"
 
 // Node is a layout tree node: a pane showing one terminal, or a split of
 // children. The JSON form is what the frontend consumes (web/src/layout.ts).
@@ -196,6 +202,14 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("duplicate terminal id %q", t.ID)
 		}
 		ids[t.ID] = true
+		if t.WaitFor != "" {
+			if t.Command == "" {
+				return fmt.Errorf("terminal %q: wait_for needs a command", t.ID)
+			}
+			if strings.Trim(t.WaitFor, waitForChars) != "" {
+				return fmt.Errorf("terminal %q: wait_for must be a program name (letters, digits and _ . + / - only)", t.ID)
+			}
+		}
 	}
 	used := map[string]int{}
 	for i, tab := range c.Tabs {
@@ -298,7 +312,7 @@ func (c *Config) Defs(getenv func(string) string) ([]terminal.Def, error) {
 		if name == "" {
 			name = t.ID
 		}
-		out = append(out, terminal.Def{ID: t.ID, Config: terminal.Config{Name: name, Dir: dir, Command: t.Command}})
+		out = append(out, terminal.Def{ID: t.ID, Config: terminal.Config{Name: name, Dir: dir, Command: t.Command, WaitFor: t.WaitFor}})
 	}
 	return out, nil
 }

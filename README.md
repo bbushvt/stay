@@ -433,6 +433,7 @@ terminals:
     name: Claude
     dir: .
     command: claude --continue
+    wait_for: claude
 ```
 
 | Field | Required | Meaning |
@@ -441,10 +442,19 @@ terminals:
 | `name` | no | Label shown in the pane. Defaults to the `id` |
 | `dir` | no | Working directory (below). Defaults to `$HOME/<repo>`, else `$HOME` |
 | `command` | no | Typed into the shell after it starts, as if you had typed it and pressed Enter |
+| `wait_for` | no | A program name the `command` needs. The shell waits up to 5 minutes for it to appear on `PATH` before running `command`. Needs a `command` |
 
 **`command`** runs inside a normal interactive shell, so quitting the program (for example
 `claude`) leaves you at a prompt instead of a dead pane. It can be a full command line:
 `command: tail -f /tmp/app.log`.
+
+**`wait_for`** covers terminals that are created before a tool has finished installing (for
+example `claude`, installed by another Coder script that runs at the same time). The terminal
+prints `stay: waiting for claude...` and polls once a second; as soon as the program is found,
+the command runs. After 5 minutes the command runs anyway, so you see its own "not found"
+error. The check runs inside the shell, so it sees the same `PATH` the command will; a tool that
+only becomes visible through a login-file `PATH` change made after the shell started is not
+found until you open a new shell.
 
 **`dir`** may be:
 

@@ -102,7 +102,9 @@ the protocol. Swapping the implementation changes nothing on the wire.
   YAML layout). Spawned with `$SHELL` (fallback `/bin/bash`) as a login-ish interactive
   shell, `TERM=xterm-256color`, `COLORTERM=truecolor`, cwd per §6.
 - Startup command (M4): typed into the shell as input after spawn, so quitting it leaves
-  you in the shell rather than a dead pane.
+  you in the shell rather than a dead pane. With `wait_for: <program>` the typed line is
+  prefixed by a POSIX loop in the shell that polls `command -v` (1 s, 5 min cap) so a terminal
+  created before a tool finishes installing still starts it; on timeout the command runs anyway.
 - Exit: when the child exits, the session is marked dead and attached clients get `exit`.
   M1 leaves restart policy open (a dead session stays dead until the daemon restarts).
 - Fan-out: each attached client has a bounded outbound queue. If a client can't keep up
@@ -144,6 +146,7 @@ terminals:                    # each id is used in URLs: no slashes/spaces
     name: Claude              # tab/label text; defaults to id
     dir: .                    # optional, see below
     command: claude --continue  # optional, typed into the shell after start
+    wait_for: claude          # optional, wait for this program on PATH before the command
 tabs:
   - title: Claude
     root: claude              # a terminal id, or:

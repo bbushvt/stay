@@ -5,10 +5,14 @@
 #      Quote "~" when used alone (bare ~ is YAML null).
 # command: optional. Typed into the shell after it starts, so quitting it
 #      leaves you at a prompt.
+# wait_for: optional program name. Before typing the command, the shell waits up
+#      to 5 minutes for it to appear on PATH (e.g. while another script installs
+#      it). Needs a command.
 terminals:
   - id: claude
     name: Claude
     command: claude --continue
+    wait_for: claude  # wait (up to 5 min) for `claude` to be installed first
   - id: dev
     name: Dev
   - id: test

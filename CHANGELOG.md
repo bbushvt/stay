@@ -3,6 +3,23 @@
 Each release's notes are taken from the matching `## vX.Y.Z` section below and published as
 the GitHub release body (see `.github/workflows/release.yml`).
 
+## v0.6.0
+
+### Added
+- **`wait_for` terminal option.** A terminal created before a tool finishes installing (for
+  example `claude`, installed by another Coder script that runs at the same time) no longer
+  starts with "command not found". With `wait_for: claude`, the shell prints
+  `stay: waiting for claude...` and polls `PATH` once a second, running the `command` as soon
+  as the program appears. After 5 minutes the command runs anyway, so its own error is
+  visible. `wait_for` accepts a program name or a path, and needs a `command`.
+
+### Upgrading
+This is a daemon change inside the binary. A running daemon is never restarted by the
+module, so the new version takes effect the next time the daemon starts (for example after a
+workspace restart). Restarting the daemon ends running shells. To pin this release, set
+`ref=v0.6.0` in your template's `module "stay"` source (`stay_version` defaults to `latest`).
+Add `wait_for` to your layout file's terminal to use it.
+
 ## v0.5.0
 
 ### Added

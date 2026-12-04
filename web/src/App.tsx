@@ -10,7 +10,15 @@ import {
   type NewShell,
 } from "./api";
 import { AddDialog, type AddTarget } from "./AddDialog";
-import { type Layout, paneIds, selectAfterTabDelete, shellCount, tabIndexOf, type Tab } from "./layout";
+import {
+  type Layout,
+  paneIds,
+  reselectAfterRefetch,
+  selectAfterTabDelete,
+  shellCount,
+  tabIndexOf,
+  type Tab,
+} from "./layout";
 import { About } from "./About";
 import { Panes } from "./Panes";
 import { PaneActionsContext } from "./actions";
@@ -84,11 +92,21 @@ export function App() {
     setAdding(null);
   };
 
-  const refetch = () =>
-    fetchLayout().then(
-      (layout) => setTabs(layout.tabs),
+  // Adopt the server's layout after a change made elsewhere (another window, or
+  // a failed delete). Tab ids shift when tabs go, so follow the active tab's
+  // shells rather than its id; otherwise focus could land in another shell.
+  const refetch = () => {
+    const oldTabs = tabs;
+    const oldActive = current;
+    return fetchLayout().then(
+      (layout) => {
+        setTabs(layout.tabs);
+        const next = reselectAfterRefetch(oldTabs, oldActive, layout.tabs);
+        if (next !== oldActive) select(next);
+      },
       () => {},
     );
+  };
 
   // Confirm (only if a targeted shell is still running), delete, then adopt the server's
   // layout. Any failure flashes the error and refetches so the UI matches the server.

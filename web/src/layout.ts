@@ -40,3 +40,16 @@ export function selectAfterTabDelete(activeId: string, deletedIndex: number, new
 export function tabIndexOf(tabs: Tab[], id: string): number {
   return tabs.findIndex((t) => paneIds(t.root).includes(id));
 }
+
+// After refetching a layout another window changed, the tab to show: the one
+// that now holds a shell of the previously active tab (its id may have
+// shifted), else the neighbour that took the active tab's place.
+export function reselectAfterRefetch(oldTabs: Tab[], activeId: string, newTabs: Tab[]): string {
+  const oldIndex = oldTabs.findIndex((t) => t.id === activeId);
+  if (oldIndex < 0) return newTabs.some((t) => t.id === activeId) ? activeId : (newTabs[0]?.id ?? activeId);
+  for (const id of paneIds(oldTabs[oldIndex].root)) {
+    const i = tabIndexOf(newTabs, id);
+    if (i >= 0) return newTabs[i].id;
+  }
+  return selectAfterTabDelete(activeId, oldIndex, newTabs.length);
+}

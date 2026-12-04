@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Tab, selectAfterTabDelete, shellCount, tabIndexOf } from "./layout";
+import { type Node, type Tab, reselectAfterRefetch, selectAfterTabDelete, shellCount, tabIndexOf } from "./layout";
 
 describe("shellCount", () => {
   it("counts panes across tabs and nested splits", () => {
@@ -51,5 +51,36 @@ describe("tabIndexOf", () => {
   it("selects the neighbour when the active tab vanishes", () => {
     expect(selectAfterTabDelete("tab1", tabIndexOf(tabs, "b"), 2)).toBe("tab1");
     expect(selectAfterTabDelete("tab2", tabIndexOf(tabs, "c"), 2)).toBe("tab1");
+  });
+});
+
+describe("reselectAfterRefetch", () => {
+  const pane = (terminal: string): Node => ({ kind: "pane", terminal });
+  // Tabs as the server numbers them: ids follow position.
+  const mk = (...roots: Node[]): Tab[] => roots.map((root, i) => ({ id: `tab${i}`, title: `t${i}`, root }));
+  const split = (...terminals: string[]): Node => ({
+    kind: "split",
+    direction: "horizontal",
+    children: terminals.map(pane),
+  });
+  const old = mk(pane("a"), pane("b"), split("c", "d"), pane("e"));
+
+  it("follows the active tab when an earlier tab vanished", () => {
+    expect(reselectAfterRefetch(old, "tab2", mk(pane("a"), split("c", "d"), pane("e")))).toBe("tab1");
+  });
+  it("follows the active tab when one of its shells vanished", () => {
+    expect(reselectAfterRefetch(old, "tab2", mk(pane("b"), pane("d"), pane("e")))).toBe("tab1");
+  });
+  it("selects the neighbour when the active tab vanished", () => {
+    expect(reselectAfterRefetch(old, "tab2", mk(pane("a"), pane("b"), pane("e")))).toBe("tab2");
+    expect(reselectAfterRefetch(old, "tab3", mk(pane("a"), pane("b"), split("c", "d")))).toBe("tab2");
+  });
+  it("keeps the selection when nothing changed", () => {
+    expect(reselectAfterRefetch(old, "tab1", mk(pane("a"), pane("b"), split("c", "d"), pane("e")))).toBe("tab1");
+  });
+  it("keeps the selection when a tab was appended", () => {
+    expect(reselectAfterRefetch(old, "tab3", mk(pane("a"), pane("b"), split("c", "d"), pane("e"), pane("f")))).toBe(
+      "tab3",
+    );
   });
 });

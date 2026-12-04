@@ -1,6 +1,9 @@
 package terminal
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestManagerRejectsBadDefs(t *testing.T) {
 	dir := t.TempDir()
@@ -36,4 +39,51 @@ func TestManagerListOrderAndExit(t *testing.T) {
 	if err := m.Restart("b"); err != ErrRunning {
 		t.Fatalf("restart running: %v", err)
 	}
+}
+
+func waitDone(t *testing.T, s *Session) {
+	t.Helper()
+	select {
+	case <-s.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("session did not exit")
+	}
+}
+
+func TestRemoveForgetsAndStops(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager([]Def{
+		{ID: "a", Config: Config{Shell: "/bin/sh", Dir: dir}},
+		{ID: "b", Config: Config{Shell: "/bin/sh", Dir: dir}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	a, _ := m.Get("a")
+	m.Remove("a", "nope")
+	if _, ok := m.Get("a"); ok {
+		t.Error("a still present")
+	}
+	if l := m.List(); len(l) != 1 || l[0].ID != "b" {
+		t.Fatalf("list: %+v", l)
+	}
+	waitDone(t, a)
+}
+
+func TestRemoveKillsHupIgnoringShell(t *testing.T) {
+	old := killGrace
+	killGrace = 200 * time.Millisecond
+	defer func() { killGrace = old }()
+	m, err := NewManager([]Def{
+		{ID: "a", Config: Config{Shell: "/bin/sh", Dir: t.TempDir(), Command: "trap '' HUP; while :; do sleep 1; done"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	a, _ := m.Get("a")
+	time.Sleep(300 * time.Millisecond)
+	m.Remove("a")
+	waitDone(t, a)
 }

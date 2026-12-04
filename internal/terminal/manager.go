@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"sync"
+	"time"
 )
 
 // Def declares a terminal. Config carries the spawn settings; ID is the stable
@@ -124,6 +125,42 @@ func (m *Manager) Restart(id string) error {
 	}
 	m.sess[id] = s
 	return nil
+}
+
+// Remove forgets the given terminals (unknown ids are ignored), hangs up each
+// shell, and SIGKILLs any that is still alive after killGrace.
+func (m *Manager) Remove(ids ...string) {
+	var gone []*Session
+	m.mu.Lock()
+	for _, id := range ids {
+		s, ok := m.sess[id]
+		if !ok {
+			continue
+		}
+		gone = append(gone, s)
+		delete(m.defs, id)
+		delete(m.sess, id)
+		for i, o := range m.order {
+			if o == id {
+				m.order = append(m.order[:i], m.order[i+1:]...)
+				break
+			}
+		}
+	}
+	m.mu.Unlock()
+	grace := killGrace
+	for _, s := range gone {
+		s.Close()
+		go func() {
+			t := time.NewTimer(grace)
+			defer t.Stop()
+			select {
+			case <-s.Done():
+			case <-t.C:
+				s.Kill()
+			}
+		}()
+	}
 }
 
 // Close hangs up every shell.

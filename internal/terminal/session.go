@@ -28,6 +28,9 @@ var (
 	waitPoll    = time.Second
 )
 
+// killGrace is how long a removed shell gets to exit after SIGHUP before SIGKILL.
+var killGrace = 2 * time.Second
+
 var redrawNudgeDelay = 50 * time.Millisecond
 
 // HistoryBytes is the per-session replay buffer size.
@@ -254,6 +257,13 @@ func (s *Session) ExitCode() int {
 func (s *Session) Close() {
 	if s.cmd.Process != nil {
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGHUP)
+	}
+}
+
+// Kill force-kills the shell's process group (for shells that ignore SIGHUP).
+func (s *Session) Kill() {
+	if s.cmd.Process != nil {
+		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
 

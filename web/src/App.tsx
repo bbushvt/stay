@@ -10,7 +10,7 @@ import {
   type NewShell,
 } from "./api";
 import { AddDialog, type AddTarget } from "./AddDialog";
-import { type Layout, paneIds, selectAfterTabDelete, shellCount, type Tab } from "./layout";
+import { type Layout, paneIds, selectAfterTabDelete, shellCount, tabIndexOf, type Tab } from "./layout";
 import { About } from "./About";
 import { Panes } from "./Panes";
 import { PaneActionsContext } from "./actions";
@@ -126,6 +126,12 @@ export function App() {
       [id],
       "This shell",
       () => deleteShell(id),
+      (layout) => {
+        // Deleting a tab's only shell removes the tab and renumbers the later ones.
+        const index = tabIndexOf(tabs, id);
+        if (index >= 0 && layout.tabs.length < tabs.length)
+          select(selectAfterTabDelete(current, index, layout.tabs.length));
+      },
     );
 
   const removeTab = (tab: Tab, index: number) =>

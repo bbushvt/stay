@@ -35,3 +35,8 @@ export function selectAfterTabDelete(activeId: string, deletedIndex: number, new
   next = Math.max(0, Math.min(next, newTabCount - 1));
   return `tab${next}`;
 }
+
+// Index of the tab whose panes include the terminal `id`, or -1.
+export function tabIndexOf(tabs: Tab[], id: string): number {
+  return tabs.findIndex((t) => paneIds(t.root).includes(id));
+}

@@ -108,15 +108,32 @@ func TestServesIndex(t *testing.T) {
 	}
 }
 
-func TestUnknownTerminal404(t *testing.T) {
+// An unknown (e.g. deleted) id gets close code 4404 rather than a plain 404,
+// which browsers only see as 1006 and would retry forever.
+func TestUnknownTerminalClosesRemoved(t *testing.T) {
 	ts, _ := newTestServer(t)
-	resp, err := http.Get(ts.URL + "/ws/terminals/nope")
-	if err != nil {
-		t.Fatal(err)
+	c := dial(t, ts, "nope")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := c.Read(ctx)
+	if got := websocket.CloseStatus(err); got != CloseRemoved {
+		t.Fatalf("close status %d (%v), want %d", got, err, CloseRemoved)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != 404 {
-		t.Fatalf("status %d, want 404", resp.StatusCode)
+}
+
+func TestUnknownTerminalCrossOriginRejected(t *testing.T) {
+	ts, _ := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/terminals/nope", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}},
+	})
+	if err == nil {
+		c.CloseNow()
+		t.Fatal("cross-origin websocket was accepted")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("response %v, want 403", resp)
 	}
 }
 

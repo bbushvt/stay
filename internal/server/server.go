@@ -153,7 +153,7 @@ func (s *Server) replyLayout(w http.ResponseWriter, layout config.Layout, err er
 	case errors.Is(err, config.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
 	case errors.Is(err, config.ErrLast):
-		http.Error(w, "cannot remove the last tab", http.StatusConflict)
+		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		log.Printf("edit layout: %v", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -221,10 +221,6 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, ok := s.terms.Get(id)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
 
 	// Default AcceptOptions enforce same-origin (Origin host == Host), which is
 	// our protection against cross-site websocket hijacking.
@@ -233,6 +229,12 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		return // Accept already replied
 	}
 	defer c.CloseNow()
+	if !ok {
+		// Unknown or deleted: say so with a close code. A plain HTTP 404 reaches
+		// the browser only as 1006, which the client would retry forever.
+		c.Close(CloseRemoved, "removed")
+		return
+	}
 	// Room for the largest image plus its frame header.
 	c.SetReadLimit(max(maxMessageBytes, s.pastes.MaxBytes+1<<10))
 

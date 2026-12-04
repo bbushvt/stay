@@ -6,6 +6,7 @@ import (
 
 	"encoding/json"
 	"github.com/coder/websocket"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -204,6 +205,8 @@ func TestDeleteRejects(t *testing.T) {
 	}
 	if res := del(t, ts.URL+"/api/terminals/main", nil); res.StatusCode != 409 {
 		t.Fatalf("last: %d", res.StatusCode)
+	} else if b, _ := io.ReadAll(res.Body); strings.TrimSpace(string(b)) != "cannot delete the last shell" {
+		t.Fatalf("last: body %q", b)
 	}
 	if res := del(t, ts.URL+"/api/tabs/main", nil); res.StatusCode != 409 {
 		t.Fatalf("last tab: %d", res.StatusCode)
@@ -239,5 +242,22 @@ func TestDeleteClosesWebsocket(t *testing.T) {
 			t.Fatalf("close status %d (%v), want 4404", got, err)
 		}
 		return
+	}
+}
+
+// A window that reconnects after another one deleted the shell must learn it
+// was removed, not retry forever.
+func TestDialDeletedTerminalClosesRemoved(t *testing.T) {
+	ts, _ := newTestServerMgr(t)
+	postJSON(t, ts.URL+"/api/tabs", `{"title":"X","name":"x"}`, nil)
+	if res := del(t, ts.URL+"/api/terminals/x", nil); res.StatusCode != 200 {
+		t.Fatalf("delete: %d", res.StatusCode)
+	}
+	c := dial(t, ts, "x")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := c.Read(ctx)
+	if got := websocket.CloseStatus(err); got != 4404 {
+		t.Fatalf("close status %d (%v), want 4404", got, err)
 	}
 }

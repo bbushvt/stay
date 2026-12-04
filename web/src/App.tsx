@@ -1,15 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   addShell,
   addTab,
+  deleteShell,
+  deleteTab,
   fetchLayout,
+  fetchTerminals,
   saveLayout,
   type NewShell,
 } from "./api";
 import { AddDialog, type AddTarget } from "./AddDialog";
-import type { Tab } from "./layout";
+import { type Layout, paneIds, selectAfterTabDelete, shellCount, type Tab } from "./layout";
 import { About } from "./About";
-import { Panes, SplitContext } from "./Panes";
+import { Panes } from "./Panes";
+import { PaneActionsContext } from "./actions";
 
 const ACTIVE_TAB_KEY = "stay:activeTab";
 
@@ -32,6 +36,8 @@ export function App() {
     text: string;
     error?: boolean;
   } | null>(null);
+
+  const deleting = useRef(false);
 
   useEffect(() => {
     fetchLayout()
@@ -78,6 +84,58 @@ export function App() {
     setAdding(null);
   };
 
+  const refetch = () =>
+    fetchLayout().then(
+      (layout) => setTabs(layout.tabs),
+      () => {},
+    );
+
+  // Confirm (only if a targeted shell is still running), delete, then adopt the server's
+  // layout. Any failure flashes the error and refetches so the UI matches the server.
+  const confirmAndDelete = async (
+    ids: string[],
+    what: string,
+    run: () => Promise<Layout>,
+    after?: (layout: Layout) => void,
+  ) => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      const states = await fetchTerminals();
+      const running = states.filter((s) => ids.includes(s.id) && !s.exited).length;
+      if (
+        running > 0 &&
+        !window.confirm(
+          `${what} has ${running} running ${running === 1 ? "process" : "processes"}. Deleting it will kill ${running === 1 ? "that process" : "those processes"}. Continue?`,
+        )
+      )
+        return;
+      const layout = await run();
+      setTabs(layout.tabs);
+      after?.(layout);
+    } catch (e) {
+      flash(`Delete failed: ${e instanceof Error ? e.message : String(e)}`, true);
+      await refetch();
+    } finally {
+      deleting.current = false;
+    }
+  };
+
+  const removeShell = (id: string) =>
+    confirmAndDelete(
+      [id],
+      "This shell",
+      () => deleteShell(id),
+    );
+
+  const removeTab = (tab: Tab, index: number) =>
+    confirmAndDelete(
+      paneIds(tab.root),
+      "This tab",
+      () => deleteTab(paneIds(tab.root)[0]),
+      (layout) => select(selectAfterTabDelete(current, index, layout.tabs.length)),
+    );
+
   const save = () =>
     saveLayout().then(
       (path) => flash(`Saved to ${path}`),
@@ -85,24 +143,41 @@ export function App() {
     );
 
   return (
-    <SplitContext.Provider
-      value={(beside, direction) =>
-        setAdding({ kind: "split", beside, direction })
-      }
+    <PaneActionsContext.Provider
+      value={{
+        split: (beside, direction) =>
+          setAdding({ kind: "split", beside, direction }),
+        remove: (id) => void removeShell(id),
+        gone: () => void refetch(),
+        canDelete: shellCount(tabs) > 1,
+      }}
     >
       <div className="app">
         <nav className="tabs">
           <button className="about-btn" onClick={() => setAboutOpen(true)}>
             About
           </button>
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              className={t.id === current ? "tab selected" : "tab"}
-              onClick={() => select(t.id)}
-            >
-              {t.title}
-            </button>
+          {tabs.map((t, i) => (
+            <div key={t.id} className="tab-wrap">
+              <button
+                className={t.id === current ? "tab selected" : "tab"}
+                onClick={() => select(t.id)}
+              >
+                {t.title}
+              </button>
+              {tabs.length > 1 && (
+                <button
+                  className="tab-close"
+                  title="Delete this tab"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void removeTab(t, i);
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           ))}
           <button
             className="tab add-tab"
@@ -158,6 +233,6 @@ export function App() {
           ))}
         </div>
       </div>
-    </SplitContext.Provider>
+    </PaneActionsContext.Provider>
   );
 }

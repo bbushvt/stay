@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -8,13 +8,17 @@ import "@xterm/xterm/css/xterm.css";
 import { restartTerminal } from "./api";
 import { isMac, keyAction } from "./keys";
 import { decidePaste, encodeImage, encodeInput, pathInput } from "./paste";
-import { type ClientMessage, type ServerMessage, terminalSocketURL } from "./protocol";
+import { PaneActionsContext } from "./actions";
+import { CLOSE_REMOVED, type ClientMessage, type ServerMessage, terminalSocketURL } from "./protocol";
 
 // `active` is whether this pane's tab is showing. Hidden terminals stay
 // connected (no replay on every tab switch) but skip fitting while zero-sized.
 export function Terminal({ id, active }: { id: string; active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const focusRef = useRef<() => void>(() => {});
+  const { gone } = useContext(PaneActionsContext);
+  const goneRef = useRef(gone);
+  goneRef.current = gone;
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [generation, setGeneration] = useState(0);
   // Image paste feedback: shown while uploading and briefly on failure.
@@ -123,7 +127,13 @@ export function Terminal({ id, active }: { id: string; active: boolean }) {
           setExitCode(msg.code);
         }
       };
-      sock.onclose = () => {
+      sock.onclose = (ev) => {
+        if (ev.code === CLOSE_REMOVED && !disposed && ws === sock) {
+          // The shell was deleted (perhaps from another window): don't reconnect.
+          disposed = true;
+          goneRef.current();
+          return;
+        }
         if (inflight > 0 && !disposed) {
           inflight = 0;
           showError("image upload interrupted");

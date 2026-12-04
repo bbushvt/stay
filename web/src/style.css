@@ -183,6 +183,8 @@ a.about-btn {
   position: absolute;
   top: 4px;
   right: 14px;
+  /* above xterm's own layers (z-index up to 11), or they swallow the clicks */
+  z-index: 20;
   display: flex;
   gap: 2px;
   opacity: 0;
@@ -234,4 +236,28 @@ a.about-btn {
 .form-buttons {
   display: flex;
   gap: 8px;
+}
+.tab-wrap {
+  position: relative;
+  display: flex;
+}
+.tab-close {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  display: none;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 14px;
+  cursor: pointer;
+}
+.tab-wrap:hover .tab-close {
+  display: block;
+}
+.tab-close:hover {
+  color: var(--fg);
 }

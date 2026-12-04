@@ -1,11 +1,32 @@
+import { createContext, useContext } from "react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { type Node, childSizes, paneIds } from "./layout";
 import { Terminal } from "./Terminal";
 
+// Lets a pane ask the app to open the "add shell" dialog beside it.
+export const SplitContext = createContext<(beside: string, direction: "horizontal" | "vertical") => void>(() => {});
+
 // Recursively renders a split tree. Sizes persist per split in localStorage.
 export function Panes({ node, active, path }: { node: Node; active: boolean; path: string }) {
-  if (node.kind === "pane") return <Terminal id={node.terminal} active={active} />;
+  if (node.kind === "pane") return <Pane id={node.terminal} active={active} />;
   return <Split node={node} active={active} path={path} />;
+}
+
+function Pane({ id, active }: { id: string; active: boolean }) {
+  const split = useContext(SplitContext);
+  return (
+    <div className="pane">
+      <Terminal id={id} active={active} />
+      <div className="pane-add">
+        <button title="New shell to the right" onClick={() => split(id, "horizontal")}>
+          ⇥
+        </button>
+        <button title="New shell below" onClick={() => split(id, "vertical")}>
+          ⤓
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function Split({ node, active, path }: { node: Extract<Node, { kind: "split" }>; active: boolean; path: string }) {

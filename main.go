@@ -41,7 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	cfg := loadConfig(*configPath)
+	cfg, cfgPath := loadConfig(*configPath)
 	defs, err := cfg.Defs(os.Getenv)
 	if err != nil {
 		log.Fatal(err)
@@ -63,7 +63,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(terms, cfg.Layout(os.Getenv), web.Assets(), version, store).Handler(),
+		Handler:           server.New(terms, config.NewLive(cfg, terms, os.Getenv, cfgPath), web.Assets(), version, store).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -101,7 +101,9 @@ func requireLoopback(addr string) error {
 
 // loadConfig reads the explicit --config file, else the default location, else
 // falls back to the built-in layout. A file that exists but is invalid is fatal.
-func loadConfig(explicit string) *config.Config {
+// The returned path is where the browser's "save" writes: the file loaded, or
+// the default location when running on the built-in layout.
+func loadConfig(explicit string) (*config.Config, string) {
 	path := explicit
 	if path == "" {
 		path = config.DefaultPath()
@@ -114,7 +116,7 @@ func loadConfig(explicit string) *config.Config {
 			for _, id := range cfg.Unplaced() {
 				log.Printf("warning: terminal %q is not placed in any tab and will be invisible", id)
 			}
-			return cfg
+			return cfg, path
 		case explicit == "" && errors.Is(err, fs.ErrNotExist):
 			// no user config: use the built-in layout
 		default:
@@ -123,5 +125,5 @@ func loadConfig(explicit string) *config.Config {
 	}
 	_, lookErr := exec.LookPath("claude")
 	log.Printf("no layout file; using built-in layout")
-	return config.Default(lookErr == nil)
+	return config.Default(lookErr == nil), config.DefaultPath()
 }

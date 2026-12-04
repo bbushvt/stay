@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -258,6 +259,75 @@ func TestPasteSettings(t *testing.T) {
 	for _, bad := range []string{"max_size_mb: 0", "max_size_mb: 5000", "retention_hours: 0", "retention: 5"} {
 		if _, err := Parse(strings.NewReader(base + "paste: {" + bad + "}\n")); err == nil {
 			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+func TestMarshalRoundTrip(t *testing.T) {
+	f, err := os.Open("../../examples/layout.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Parse(strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if !reflect.DeepEqual(c, again) {
+		t.Fatalf("round trip changed the config:\n%s", b)
+	}
+}
+
+func TestSplitPane(t *testing.T) {
+	pane := func(id string) Node { return Node{Kind: "pane", Terminal: id} }
+	cases := map[string]struct {
+		root      Node
+		direction string
+		want      Node
+	}{
+		"lone pane becomes a split": {
+			pane("a"), "vertical",
+			Node{Kind: "split", Direction: "vertical", Children: []Node{pane("a"), pane("n")}},
+		},
+		"same direction joins the parent": {
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{pane("a"), pane("b")}}, "horizontal",
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{pane("a"), pane("n"), pane("b")}},
+		},
+		"other direction nests": {
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{pane("a"), pane("b")}}, "vertical",
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{
+				{Kind: "split", Direction: "vertical", Children: []Node{pane("a"), pane("n")}}, pane("b")}},
+		},
+		"nested split keeps its size": {
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{
+				{Kind: "pane", Terminal: "a", Size: 30}, {Kind: "pane", Terminal: "b", Size: 70}}}, "vertical",
+			Node{Kind: "split", Direction: "horizontal", Children: []Node{
+				{Kind: "split", Direction: "vertical", Size: 30, Children: []Node{pane("a"), pane("n")}}, {Kind: "pane", Terminal: "b", Size: 70}}},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := c.root
+			if !splitPane(&root, "a", c.direction, "n") || !reflect.DeepEqual(root, c.want) {
+				t.Fatalf("got %+v", root)
+			}
+		})
+	}
+}
+
+func TestUniqueID(t *testing.T) {
+	existing := []Terminal{{ID: "my-shell"}, {ID: "my-shell-2"}}
+	for in, want := range map[string]string{"My Shell": "my-shell-3", "  Logs / tail ": "logs-tail", "???": "shell", "Ünï": "n"} {
+		if got := uniqueID(in, existing); got != want {
+			t.Errorf("uniqueID(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

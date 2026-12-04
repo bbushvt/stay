@@ -21,12 +21,12 @@ import (
 // Terminal declares one shell.
 type Terminal struct {
 	ID      string `yaml:"id"`
-	Name    string `yaml:"name"`
-	Dir     string `yaml:"dir"`
-	Command string `yaml:"command"`
+	Name    string `yaml:"name,omitempty"`
+	Dir     string `yaml:"dir,omitempty"`
+	Command string `yaml:"command,omitempty"`
 	// WaitFor names a program that Command needs; the shell waits for it to
 	// appear on PATH first (see terminal.Config.WaitFor).
-	WaitFor string `yaml:"wait_for"`
+	WaitFor string `yaml:"wait_for,omitempty"`
 }
 
 // waitForChars is the alphabet of a wait_for program name or path.
@@ -81,6 +81,28 @@ func (n *Node) UnmarshalYAML(v *yaml.Node) error {
 	return fmt.Errorf("line %d: a layout node must be a terminal id or a mapping", v.Line)
 }
 
+// MarshalYAML is the inverse of UnmarshalYAML, using the shortest form: a bare
+// string for an unsized pane.
+func (n Node) MarshalYAML() (any, error) {
+	switch n.Kind {
+	case "pane":
+		if n.Size == 0 {
+			return n.Terminal, nil
+		}
+		return struct {
+			Pane string  `yaml:"pane"`
+			Size float64 `yaml:"size"`
+		}{n.Terminal, n.Size}, nil
+	case "split":
+		return struct {
+			Split    string  `yaml:"split"`
+			Size     float64 `yaml:"size,omitempty"`
+			Children []Node  `yaml:"children"`
+		}{n.Direction, n.Size, n.Children}, nil
+	}
+	return nil, fmt.Errorf("invalid layout node %q", n.Kind)
+}
+
 // Tab is a titled layout tree.
 type Tab struct {
 	Title string `yaml:"title" json:"title"`
@@ -95,8 +117,8 @@ type Layout struct {
 
 // Paste tunes image paste (see internal/paste). Unset fields use the defaults.
 type Paste struct {
-	MaxSizeMB      *int `yaml:"max_size_mb"`     // largest accepted image, default 20
-	RetentionHours *int `yaml:"retention_hours"` // pasted files older than this are deleted, default 24
+	MaxSizeMB      *int `yaml:"max_size_mb,omitempty"`     // largest accepted image, default 20
+	RetentionHours *int `yaml:"retention_hours,omitempty"` // pasted files older than this are deleted, default 24
 }
 
 // MaxBytes is the size limit in bytes.
@@ -119,7 +141,7 @@ func (p Paste) Retention() time.Duration {
 type Config struct {
 	Terminals []Terminal `yaml:"terminals"`
 	Tabs      []Tab      `yaml:"tabs"`
-	Paste     Paste      `yaml:"paste"`
+	Paste     Paste      `yaml:"paste,omitempty"`
 }
 
 // Default is used when no config file exists.

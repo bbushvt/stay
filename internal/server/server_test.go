@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -42,7 +43,21 @@ func newTestServerPaste(t *testing.T, store *paste.Store) (*httptest.Server, *te
 	}
 	t.Cleanup(mgr.Close)
 	assets := fstest.MapFS{"index.html": {Data: []byte("<html>stay</html>")}}
-	ts := httptest.NewServer(New(mgr, config.Layout{Workspace: "ws", Tabs: []config.Tab{{Title: "T", Root: config.Node{Kind: "pane", Terminal: "main"}}}}, assets, "1.2.3", store).Handler())
+	cfg := &config.Config{
+		Terminals: []config.Terminal{{ID: "main", Name: "Main"}, {ID: "other", Name: "Other"}},
+		Tabs:      []config.Tab{{Title: "T", Root: config.Node{Kind: "pane", Terminal: "main"}}},
+	}
+	getenv := func(k string) string {
+		switch k {
+		case "CODER_WORKSPACE_NAME":
+			return "ws"
+		case "HOME":
+			return dir
+		}
+		return ""
+	}
+	live := config.NewLive(cfg, mgr, getenv, filepath.Join(dir, "cfg", "layout.yaml"))
+	ts := httptest.NewServer(New(mgr, live, assets, "1.2.3", store).Handler())
 	t.Cleanup(ts.Close)
 	return ts, mgr
 }

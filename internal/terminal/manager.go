@@ -55,6 +55,27 @@ func NewManager(defs []Def) (*Manager, error) {
 	return m, nil
 }
 
+// Add starts a new terminal after the existing ones.
+func (m *Manager) Add(d Def) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d.ID == "" {
+		return fmt.Errorf("terminal with empty id")
+	}
+	if _, dup := m.defs[d.ID]; dup {
+		return fmt.Errorf("duplicate terminal id %q", d.ID)
+	}
+	d.Dir = resolveDir(d.Dir)
+	s, err := Start(d.Config)
+	if err != nil {
+		return fmt.Errorf("start terminal %q: %w", d.ID, err)
+	}
+	m.order = append(m.order, d.ID)
+	m.defs[d.ID] = d
+	m.sess[d.ID] = s
+	return nil
+}
+
 // Get returns the live session for id.
 func (m *Manager) Get(id string) (*Session, bool) {
 	m.mu.Lock()

@@ -95,6 +95,14 @@ the protocol. Swapping the implementation changes nothing on the wire.
 - `POST /api/terminals/{id}/restart` → 204 when an exited terminal was respawned, 409 if
   it is still running, 404 if unknown, 403 on a cross-origin `Origin`. Clients attached to
   the old session already received `exit`; they reconnect to get the new one.
+- `POST /api/tabs` `{title, name?, dir?, command?}` → new tab holding one new shell; returns
+  the layout. `POST /api/terminals` `{beside, direction, name?, dir?, command?}` → splits the
+  pane of terminal `beside` (`horizontal` = to the right, `vertical` = below); returns the
+  layout. Both start a process, so they require a same-origin `Origin` (403) and
+  `Content-Type: application/json` (415); invalid input is 400.
+- `POST /api/layout/save` → `{path}`: writes the live layout to the config file (previous
+  file kept as `<path>.bak`; YAML comments are not preserved). `GET /api/layout.yaml`
+  downloads the live layout. Browser-added terminals exist only in memory until saved.
 
 ## 4. Sessions
 

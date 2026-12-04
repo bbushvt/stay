@@ -24,7 +24,10 @@ risk analysis: `docs/SPEC.md` — read it before changing behaviour.
 - `web/src` — `Terminal.tsx` (xterm + websocket + reconnect), `Panes.tsx` (split tree via
   react-resizable-panels), `App.tsx` (tabs), `layout.ts` (layout types; server-provided via
   `GET /api/layout`), `api.ts`, `protocol.ts` (mirror of `protocol.go`).
-- HTTP API: `GET /api/layout`, `GET /api/terminals`, `POST /api/terminals/{id}/restart` (exited only; same-origin).
+- HTTP API: `GET /api/layout`, `GET /api/layout.yaml`, `GET /api/terminals`, `POST /api/terminals/{id}/restart`
+  (exited only), `POST /api/tabs`, `POST /api/terminals` (add shell), `POST /api/layout/save`. All POSTs are
+  same-origin only; the ones that start processes also require a JSON content type.
+  `config.Live` (`internal/config/live.go`) is the runtime layout the server edits.
 - Protocol: one websocket per terminal at `/ws/terminals/{id}`. Binary frames = terminal
   bytes; JSON text frames = control messages. Keep `protocol.go` and `protocol.ts` in sync.
 - Binds 127.0.0.1 only, **no auth** — Coder (`coder_app`, subdomain, share=owner) fronts it.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,7 +33,7 @@ const (
 type Server struct {
 	terms   *terminal.Manager
 	pastes  *paste.Store
-	layout  config.Layout
+	live    *config.Live
 	assets  fs.FS
 	version string
 }
@@ -40,14 +41,18 @@ type Server struct {
 // New builds a Server. assets is the frontend root (index.html at its top level);
 // version is the daemon's release version, shown in the UI's About dialog.
 // pastes receives images pasted into terminals.
-func New(terms *terminal.Manager, layout config.Layout, assets fs.FS, version string, pastes *paste.Store) *Server {
-	return &Server{terms: terms, pastes: pastes, layout: layout, assets: assets, version: version}
+func New(terms *terminal.Manager, live *config.Live, assets fs.FS, version string, pastes *paste.Store) *Server {
+	return &Server{terms: terms, pastes: pastes, live: live, assets: assets, version: version}
 }
 
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/layout", s.handleLayout)
+	mux.HandleFunc("GET /api/layout.yaml", s.handleDownload)
+	mux.HandleFunc("POST /api/layout/save", s.handleSave)
+	mux.HandleFunc("POST /api/tabs", s.handleAddTab)
+	mux.HandleFunc("POST /api/terminals", s.handleAddTerminal)
 	mux.HandleFunc("GET /api/terminals", s.handleList)
 	mux.HandleFunc("POST /api/terminals/{id}/restart", s.handleRestart)
 	mux.HandleFunc("GET /ws/terminals/{id}", s.handleTerminal)
@@ -60,7 +65,113 @@ func (s *Server) handleLayout(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(struct {
 		config.Layout
 		Version string `json:"version"`
-	}{s.layout, s.version})
+	}{s.live.Layout(), s.version})
+}
+
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	b, err := s.live.YAML()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="layout.yaml"`)
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(w, r) {
+		return
+	}
+	path, err := s.live.Save()
+	if err != nil {
+		log.Printf("save layout: %v", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("layout saved to %s", path)
+	writeJSON(w, struct {
+		Path string `json:"path"`
+	}{path})
+}
+
+// shellRequest is the body of the add-tab and add-shell requests.
+type shellRequest struct {
+	Title     string `json:"title"`     // add tab: the tab's title
+	Beside    string `json:"beside"`    // add shell: terminal id of the pane to split
+	Direction string `json:"direction"` // add shell: horizontal (to the right) or vertical (below)
+	Name      string `json:"name"`
+	Dir       string `json:"dir"`
+	Command   string `json:"command"`
+}
+
+func (s *Server) handleAddTab(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeShellRequest(w, r)
+	if !ok {
+		return
+	}
+	layout, err := s.live.AddTab(req.Title, config.NewTerminal{Name: req.Name, Dir: req.Dir, Command: req.Command})
+	s.replyLayout(w, layout, err)
+}
+
+func (s *Server) handleAddTerminal(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeShellRequest(w, r)
+	if !ok {
+		return
+	}
+	layout, err := s.live.Split(req.Beside, req.Direction, config.NewTerminal{Name: req.Name, Dir: req.Dir, Command: req.Command})
+	s.replyLayout(w, layout, err)
+}
+
+func (s *Server) replyLayout(w http.ResponseWriter, layout config.Layout, err error) {
+	switch {
+	case err == nil:
+		writeJSON(w, struct {
+			config.Layout
+			Version string `json:"version"`
+		}{layout, s.version})
+	case errors.Is(err, config.ErrInvalid):
+		http.Error(w, strings.TrimPrefix(err.Error(), config.ErrInvalid.Error()+": "), http.StatusBadRequest)
+	default:
+		log.Printf("add terminal: %v", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// decodeShellRequest checks the request is same-origin JSON. Requiring a JSON
+// content type also rules out cross-site <form> posts; these requests start
+// processes, so they get both defences.
+func decodeShellRequest(w http.ResponseWriter, r *http.Request) (shellRequest, bool) {
+	var req shellRequest
+	if !sameOrigin(w, r) {
+		return req, false
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return req, false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		http.Error(w, "bad request body", http.StatusBadRequest)
+		return req, false
+	}
+	return req, true
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sameOrigin refuses requests whose Origin header names another host (browsers
+// attach Origin to POSTs, so this blocks cross-site request forgery).
+func sameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -71,11 +182,8 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 // handleRestart respawns an exited terminal. Browsers attach an Origin header
 // to POSTs, so the same-origin check blocks cross-site request forgery.
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
-	if o := r.Header.Get("Origin"); o != "" {
-		if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
-			http.Error(w, "cross-origin request refused", http.StatusForbidden)
-			return
-		}
+	if !sameOrigin(w, r) {
+		return
 	}
 	err := s.terms.Restart(r.PathValue("id"))
 	switch {

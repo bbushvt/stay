@@ -71,6 +71,15 @@ type Session struct {
 
 	done     chan struct{}
 	exitCode int
+
+	// sigMu guards reaped. Close and Kill signal under it, and readLoop sets
+	// reaped under it before reaping the shell, so a signal never reaches a
+	// reused pid, process group or session id.
+	sigMu  sync.Mutex
+	reaped bool
+	// signal sends sig to pid (negative: a process group); a field so tests
+	// can observe what Close and Kill would signal.
+	signal func(pid int, sig syscall.Signal) error
 }
 
 // Subscriber receives live PTY output. C is closed when the session exits or
@@ -116,6 +125,11 @@ func Start(cfg Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ptmx, err = pollable(ptmx); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
 
 	s := &Session{
 		Name: cfg.Name,
@@ -126,6 +140,8 @@ func Start(cfg Config) (*Session, error) {
 		cols: cols,
 		rows: rows,
 		done: make(chan struct{}),
+
+		signal: syscall.Kill,
 	}
 	go s.readLoop()
 	if cfg.Command != "" {
@@ -147,6 +163,12 @@ func (s *Session) readLoop() {
 		}
 	}
 
+	// Wait for the shell to exit without reaping it, then stop signalling
+	// before its pid is released.
+	waitExited(s.cmd.Process.Pid)
+	s.sigMu.Lock()
+	s.reaped = true
+	s.sigMu.Unlock()
 	err := s.cmd.Wait()
 	code := 0
 	var ee *exec.ExitError
@@ -225,7 +247,7 @@ func (s *Session) Resize(cols, rows uint16) error {
 	s.mu.Lock()
 	s.cols, s.rows = cols, rows
 	s.mu.Unlock()
-	return pty.Setsize(s.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+	return s.setsize(cols, rows)
 }
 
 // Redraw sets the size like Resize but guarantees the foreground program gets
@@ -236,7 +258,7 @@ func (s *Session) Redraw(cols, rows uint16) error {
 	same := s.cols == cols && s.rows == rows
 	s.mu.Unlock()
 	if same && cols > 1 {
-		if err := pty.Setsize(s.ptmx, &pty.Winsize{Cols: cols - 1, Rows: rows}); err != nil {
+		if err := s.setsize(cols-1, rows); err != nil {
 			return err
 		}
 		time.Sleep(redrawNudgeDelay) // let the signal be delivered before restoring
@@ -254,41 +276,152 @@ func (s *Session) ExitCode() int {
 	return s.exitCode
 }
 
-// Close hangs up the shell's process group (only processes STAY started).
+// Close hangs up the shell's process group (only processes STAY started). It
+// does nothing once the shell has been reaped: its pid may belong to someone
+// else by then.
 func (s *Session) Close() {
-	if s.cmd.Process != nil {
-		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGHUP)
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	if s.reaped || s.cmd.Process == nil || s.cmd.Process.Pid <= 1 {
+		return
+	}
+	_ = s.signal(-s.cmd.Process.Pid, syscall.SIGHUP)
+}
+
+// Kill force-kills the shell's whole session: every process whose session id
+// is the shell's pid (that covers jobs in their own process groups, and stays
+// valid after the shell itself died because it is not reaped yet), plus the
+// shell's process group and the PTY's foreground group. Then it closes the
+// PTY, so the session ends even if a process escaped with setsid and still
+// holds the terminal. Like Close it does nothing once the shell is reaped.
+func (s *Session) Kill() {
+	s.sigMu.Lock()
+	if !s.reaped && s.cmd.Process != nil && s.cmd.Process.Pid > 1 {
+		pid := s.cmd.Process.Pid
+		fg := s.foregroundPgrp() // 0 once the shell (session leader) is gone
+		_ = s.signal(-pid, syscall.SIGKILL)
+		for _, p := range sessionMembers(pid) {
+			_ = s.signal(p, syscall.SIGKILL)
+		}
+		if fg > 1 {
+			_ = s.signal(-fg, syscall.SIGKILL)
+		}
+	}
+	s.sigMu.Unlock()
+	_ = s.ptmx.Close() // wakes readLoop; it closes it again harmlessly
+}
+
+// sessionMembers lists the pids (> 1, not this process) whose session id is
+// sid, read from /proc/<pid>/stat.
+func sessionMembers(sid int) []int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var out []int
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 1 || pid == self {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue // exited meanwhile
+		}
+		if got, ok := statSession(string(b)); ok && got == sid {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// statSession extracts the session id from a /proc/<pid>/stat line:
+// "pid (comm) state ppid pgrp session ...". comm may contain spaces and ')'.
+func statSession(stat string) (int, bool) {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return 0, false
+	}
+	f := strings.Fields(stat[i+1:])
+	if len(f) < 4 {
+		return 0, false
+	}
+	sid, err := strconv.Atoi(f[3])
+	return sid, err == nil
+}
+
+// waitExited blocks until pid has exited, leaving it unreaped (WNOWAIT).
+func waitExited(pid int) {
+	const pPID = 1
+	var info [128]byte // siginfo_t
+	for {
+		_, _, errno := syscall.Syscall6(syscall.SYS_WAITID, pPID, uintptr(pid),
+			uintptr(unsafe.Pointer(&info[0])), syscall.WEXITED|syscall.WNOWAIT, 0, 0)
+		if errno != syscall.EINTR {
+			return
+		}
 	}
 }
 
-// Kill force-kills the shell's process group and the PTY's foreground process
-// group. Interactive shells run jobs in their own group, so a job that ignores
-// SIGHUP would otherwise survive and keep the PTY open.
-func (s *Session) Kill() {
-	// Read the foreground group first: once the shell dies it is gone.
-	fg := s.foregroundPgrp()
-	if s.cmd.Process != nil {
-		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
+// pollable replaces f with a non-blocking, poller-backed duplicate. creack/pty
+// leaves the master in blocking mode, where Close cannot wake a pending Read;
+// Kill relies on that wake-up. Never call Fd() on the result: it would switch
+// the descriptor back to blocking.
+func pollable(f *os.File) (*os.File, error) {
+	defer f.Close()
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return nil, err
 	}
-	if fg > 0 {
-		_ = syscall.Kill(-fg, syscall.SIGKILL)
+	nfd := -1
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		r, _, e := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_DUPFD_CLOEXEC, 0)
+		nfd, errno = int(r), e
+	}); err != nil {
+		return nil, err
 	}
+	if errno != 0 {
+		return nil, errno
+	}
+	if err := syscall.SetNonblock(nfd, true); err != nil {
+		syscall.Close(nfd)
+		return nil, err
+	}
+	return os.NewFile(uintptr(nfd), f.Name()), nil
+}
+
+// setsize is pty.Setsize without Fd() (see pollable).
+func (s *Session) setsize(cols, rows uint16) error {
+	ws := pty.Winsize{Cols: cols, Rows: rows}
+	return s.ioctl(syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
 }
 
 // foregroundPgrp returns the PTY's foreground process group (TIOCGPGRP), or 0.
 func (s *Session) foregroundPgrp() int {
-	rc, err := s.ptmx.SyscallConn()
-	if err != nil {
-		return 0
-	}
 	var pgrp int32
-	var errno syscall.Errno
-	if err := rc.Control(func(fd uintptr) {
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp)))
-	}); err != nil || errno != 0 {
+	if err := s.ioctl(syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp))); err != nil {
 		return 0
 	}
 	return int(pgrp)
+}
+
+func (s *Session) ioctl(req, arg uintptr) error {
+	rc, err := s.ptmx.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, req, arg)
+	}); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // startupLine is the text typed into the shell for cfg.Command. With WaitFor

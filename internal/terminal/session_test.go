@@ -251,3 +251,22 @@ func TestStartupLineQuotesWaitFor(t *testing.T) {
 		t.Errorf("wait_for not shell-quoted: %s", got)
 	}
 }
+
+func TestStatSession(t *testing.T) {
+	tests := map[string]struct {
+		stat string
+		sid  int
+		ok   bool
+	}{
+		"plain":           {"42 (sleep) S 41 42 40 34816 42 4194560", 40, true},
+		"comm with ) and": {"42 (a) b (c) S 41 42 77 0", 77, true},
+		"truncated":       {"42 (sleep) S 41", 0, false},
+		"no comm":         {"garbage", 0, false},
+	}
+	for name, tt := range tests {
+		sid, ok := statSession(tt.stat)
+		if sid != tt.sid || ok != tt.ok {
+			t.Errorf("%s: got %d %v, want %d %v", name, sid, ok, tt.sid, tt.ok)
+		}
+	}
+}

@@ -128,7 +128,8 @@ func (m *Manager) Restart(id string) error {
 }
 
 // Remove forgets the given terminals (unknown ids are ignored), hangs up each
-// shell, and SIGKILLs any that is still alive after killGrace.
+// running shell, and after killGrace SIGKILLs the session of any still alive
+// (see Session.Kill). Exited shells are not signalled: their pid is reaped.
 func (m *Manager) Remove(ids ...string) {
 	var gone []*Session
 	m.mu.Lock()
@@ -150,6 +151,11 @@ func (m *Manager) Remove(ids ...string) {
 	m.mu.Unlock()
 	grace := killGrace
 	for _, s := range gone {
+		select {
+		case <-s.Done():
+			continue
+		default:
+		}
 		s.Close()
 		go func() {
 			t := time.NewTimer(grace)

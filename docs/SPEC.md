@@ -48,7 +48,8 @@ docs/SPEC.md                this file
 ## 3. Websocket protocol (v2)
 
 Endpoint: `GET /ws/terminals/{id}` upgraded to websocket. One websocket per terminal.
-The id is the terminal's stable name/slug. Unknown id → HTTP 404 before upgrade.
+The id is the terminal's stable name/slug. An unknown (or deleted) id is upgraded and then
+closed at once with code `4404`; a cross-origin `Origin` is still refused (403) before upgrade.
 
 Framing:
 - **Binary frames.** Server→client: raw PTY output. Client→server: the first byte is a
@@ -80,8 +81,8 @@ Rules:
   nothing is lost or duplicated between replay and live (the server snapshots the buffer
   and registers the subscriber under one lock).
 - Server never sends a binary frame before `hello`.
-- Close code `4404` (reason `removed`) means the shell was deleted (see §3a). Clients must
-  not reconnect.
+- Close code `4404` (reason `removed`) means the shell was deleted (see §3a), either while
+  connected or before this connection was made (unknown id). Clients must not reconnect.
 - Milestone 1 sends `hello` and `exit`; `sync` is specified now but implemented in M2.
 
 ### Why this shape supports a future emulator
@@ -109,10 +110,14 @@ the protocol. Swapping the implementation changes nothing on the wire.
   child collapses; a tab left empty goes away). `DELETE /api/tabs/{terminal}` → deletes a tab
   and every shell it shows; the tab is addressed by the id of any terminal it shows. Both
   return the new layout, require a same-origin `Origin` (403), and answer 404 for an unknown
-  id and 409 when the delete would remove the last shell. Each removed shell is hung up
-  (SIGHUP) and, if still alive after a 2s grace, SIGKILLed, including the PTY's foreground
-  job process group. Sockets attached to a removed shell are closed with code 4404. Deletes
-  are in-memory until `POST /api/layout/save`, like additions.
+  id and 409 (`cannot delete the last shell`) when the delete would remove the last shell.
+  Each running removed shell is hung up (SIGHUP to its process group). If it has not ended
+  after a 2s grace, its whole session is SIGKILLed (every process whose session id is the
+  shell's pid, which covers jobs in their own groups even after the shell itself died on
+  the hangup) plus the PTY's foreground group, and the PTY is closed so the session ends
+  even if a process escaped with `setsid`. An exited shell is never signalled (its pid was
+  reaped). Sockets attached to a removed shell are closed with code 4404, and so are later
+  connections to its id. Deletes are in-memory until `POST /api/layout/save`, like additions.
 
 ## 4. Sessions
 

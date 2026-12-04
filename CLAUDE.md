@@ -28,9 +28,11 @@ risk analysis: `docs/SPEC.md` — read it before changing behaviour.
   (exited only), `POST /api/tabs`, `POST /api/terminals` (add shell), `POST /api/layout/save`. All POSTs are
   same-origin only; the ones that start processes also require a JSON content type.
   `DELETE /api/terminals/{id}` and `DELETE /api/tabs/{terminal}` (a tab = id of any terminal it shows) are
-  same-origin only (403), return the new layout, 404 unknown id, 409 for the last shell; shells get SIGHUP,
-  then SIGKILL after 2s (incl. the PTY's foreground job). Deletes are in-memory until Save layout. Sockets of
-  deleted shells close with 4404; clients must not reconnect.
+  same-origin only (403), return the new layout, 404 unknown id, 409 "cannot delete the last shell"; running
+  shells get SIGHUP, then after 2s SIGKILL of the whole session (all pids whose sid is the shell's) and the
+  PTY's foreground group, then the PTY is closed. Exited shells are never signalled. Deletes are in-memory
+  until Save layout. Sockets of deleted shells, and new ones to an unknown id, close with 4404; clients must
+  not reconnect.
   `config.Live` (`internal/config/live.go`) is the runtime layout the server edits.
 - Protocol: one websocket per terminal at `/ws/terminals/{id}`. Binary frames = terminal
   bytes; JSON text frames = control messages. Keep `protocol.go` and `protocol.ts` in sync.

@@ -1,5 +1,9 @@
 // Mirrors internal/server/protocol.go; see docs/SPEC.md §3.
 
+// Websocket close code for a deleted terminal; mirrors CloseRemoved in
+// internal/server/protocol.go. Keep in sync.
+export const CLOSE_REMOVED = 4404;
+
 export type ClientMessage = { type: "resize"; cols: number; rows: number; redraw?: boolean };
 
 export type ServerMessage =

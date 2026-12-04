@@ -4,10 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/coder/websocket"
 )
 
 // ProtocolVersion is sent in the hello message. See docs/SPEC.md §3.
 const ProtocolVersion = 2
+
+// CloseRemoved is the websocket close code sent when a terminal was deleted
+// (as opposed to exiting). Mirrored as CLOSE_REMOVED in web/src/protocol.ts.
+const CloseRemoved websocket.StatusCode = 4404
 
 // Control messages are JSON objects in websocket text frames.
 //

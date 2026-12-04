@@ -1,7 +1,11 @@
 package server
 
 import (
+	"context"
+	"time"
+
 	"encoding/json"
+	"github.com/coder/websocket"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,5 +138,106 @@ func TestSaveAndDownload(t *testing.T) {
 	}
 	if res := postJSON(t, ts.URL+"/api/layout/save", ``, map[string]string{"Origin": "https://evil.example"}); res.StatusCode != 403 {
 		t.Fatalf("cross-origin save: %d", res.StatusCode)
+	}
+}
+
+func del(t *testing.T, url string, hdr map[string]string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("DELETE", url, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	return res
+}
+
+func TestDeleteShell(t *testing.T) {
+	ts, mgr := newTestServerMgr(t)
+	postJSON(t, ts.URL+"/api/tabs", `{"title":"X","name":"x"}`, nil)
+	if _, ok := mgr.Get("x"); !ok {
+		t.Fatal("x not started")
+	}
+	res := del(t, ts.URL+"/api/terminals/x", nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("delete: %d", res.StatusCode)
+	}
+	if l := decodeLayout(t, res); len(l.Tabs) != 1 {
+		t.Fatalf("tabs: %+v", l.Tabs)
+	}
+	if _, ok := mgr.Get("x"); ok {
+		t.Fatal("x still present")
+	}
+}
+
+func TestDeleteTab(t *testing.T) {
+	ts, mgr := newTestServerMgr(t)
+	postJSON(t, ts.URL+"/api/tabs", `{"title":"X","name":"x"}`, nil)
+	postJSON(t, ts.URL+"/api/terminals", `{"beside":"x","direction":"vertical","name":"y"}`, nil)
+	res := del(t, ts.URL+"/api/tabs/y", nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("delete tab: %d", res.StatusCode)
+	}
+	if l := decodeLayout(t, res); len(l.Tabs) != 1 {
+		t.Fatalf("tabs: %+v", l.Tabs)
+	}
+	for _, id := range []string{"x", "y"} {
+		if _, ok := mgr.Get(id); ok {
+			t.Fatalf("%s still present", id)
+		}
+	}
+}
+
+func TestDeleteRejects(t *testing.T) {
+	ts, mgr := newTestServerMgr(t)
+	if res := del(t, ts.URL+"/api/terminals/main", map[string]string{"Origin": "https://evil.example"}); res.StatusCode != 403 {
+		t.Fatalf("cross origin: %d", res.StatusCode)
+	}
+	if res := del(t, ts.URL+"/api/terminals/nope", nil); res.StatusCode != 404 {
+		t.Fatalf("unknown: %d", res.StatusCode)
+	}
+	if res := del(t, ts.URL+"/api/tabs/nope", nil); res.StatusCode != 404 {
+		t.Fatalf("unknown tab: %d", res.StatusCode)
+	}
+	if res := del(t, ts.URL+"/api/terminals/main", nil); res.StatusCode != 409 {
+		t.Fatalf("last: %d", res.StatusCode)
+	}
+	if res := del(t, ts.URL+"/api/tabs/main", nil); res.StatusCode != 409 {
+		t.Fatalf("last tab: %d", res.StatusCode)
+	}
+	if _, ok := mgr.Get("main"); !ok {
+		t.Fatal("main removed")
+	}
+	postJSON(t, ts.URL+"/api/tabs", `{"title":"X","name":"x"}`, nil)
+	if res := del(t, ts.URL+"/api/terminals/x", nil); res.StatusCode != 200 {
+		t.Fatalf("first delete: %d", res.StatusCode)
+	}
+	if res := del(t, ts.URL+"/api/terminals/x", nil); res.StatusCode != 404 {
+		t.Fatalf("second delete: %d", res.StatusCode)
+	}
+}
+
+func TestDeleteClosesWebsocket(t *testing.T) {
+	ts, _ := newTestServerMgr(t)
+	postJSON(t, ts.URL+"/api/tabs", `{"title":"X","name":"x"}`, nil)
+	c := dial(t, ts, "x")
+	collectUntilSyncEnd(t, c)
+	if res := del(t, ts.URL+"/api/terminals/x", nil); res.StatusCode != 200 {
+		t.Fatalf("delete: %d", res.StatusCode)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		_, _, err := c.Read(ctx)
+		if err == nil {
+			continue
+		}
+		if got := websocket.CloseStatus(err); got != 4404 {
+			t.Fatalf("close status %d (%v), want 4404", got, err)
+		}
+		return
 	}
 }

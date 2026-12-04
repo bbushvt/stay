@@ -53,6 +53,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/layout/save", s.handleSave)
 	mux.HandleFunc("POST /api/tabs", s.handleAddTab)
 	mux.HandleFunc("POST /api/terminals", s.handleAddTerminal)
+	mux.HandleFunc("DELETE /api/terminals/{id}", s.handleDeleteTerminal)
+	mux.HandleFunc("DELETE /api/tabs/{terminal}", s.handleDeleteTab)
 	mux.HandleFunc("GET /api/terminals", s.handleList)
 	mux.HandleFunc("POST /api/terminals/{id}/restart", s.handleRestart)
 	mux.HandleFunc("GET /ws/terminals/{id}", s.handleTerminal)
@@ -123,6 +125,22 @@ func (s *Server) handleAddTerminal(w http.ResponseWriter, r *http.Request) {
 	s.replyLayout(w, layout, err)
 }
 
+func (s *Server) handleDeleteTerminal(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(w, r) {
+		return
+	}
+	layout, err := s.live.RemoveTerminal(r.PathValue("id"))
+	s.replyLayout(w, layout, err)
+}
+
+func (s *Server) handleDeleteTab(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(w, r) {
+		return
+	}
+	layout, err := s.live.RemoveTab(r.PathValue("terminal"))
+	s.replyLayout(w, layout, err)
+}
+
 func (s *Server) replyLayout(w http.ResponseWriter, layout config.Layout, err error) {
 	switch {
 	case err == nil:
@@ -132,8 +150,12 @@ func (s *Server) replyLayout(w http.ResponseWriter, layout config.Layout, err er
 		}{layout, s.version})
 	case errors.Is(err, config.ErrInvalid):
 		http.Error(w, strings.TrimPrefix(err.Error(), config.ErrInvalid.Error()+": "), http.StatusBadRequest)
+	case errors.Is(err, config.ErrNotFound):
+		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, config.ErrLast):
+		http.Error(w, "cannot remove the last tab", http.StatusConflict)
 	default:
-		log.Printf("add terminal: %v", err)
+		log.Printf("edit layout: %v", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -255,7 +277,7 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 			return
 		case data, ok := <-sub.C:
 			if !ok {
-				finish(ctx, c, sess)
+				s.finish(ctx, c, id, sess)
 				return
 			}
 			if err := write(ctx, c, websocket.MessageBinary, data); err != nil {
@@ -272,9 +294,13 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// finish handles the subscriber channel closing: either the shell exited
-// (tell the client) or this client was too slow and was dropped.
-func finish(ctx context.Context, c *websocket.Conn, sess *terminal.Session) {
+// finish handles the subscriber channel closing: the shell was removed, the
+// shell exited (tell the client), or this client was too slow and was dropped.
+func (s *Server) finish(ctx context.Context, c *websocket.Conn, id string, sess *terminal.Session) {
+	if _, ok := s.terms.Get(id); !ok {
+		c.Close(CloseRemoved, "removed")
+		return
+	}
 	select {
 	case <-sess.Done():
 		_ = write(ctx, c, websocket.MessageText, mustJSON(exitMessage{Type: "exit", Code: sess.ExitCode()}))

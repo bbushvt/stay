@@ -3,6 +3,27 @@
 Each release's notes are taken from the matching `## vX.Y.Z` section below and published as
 the GitHub release body (see `.github/workflows/release.yml`).
 
+## Unreleased
+
+### Added
+- **Add tabs and shells from the browser.** A **+** button adds a tab; **⇥** and **⤓** on each
+  pane split a new shell to its right or below. Endpoints: `POST /api/tabs`,
+  `POST /api/terminals`.
+- **Delete shells and tabs.** A **✕** on each pane and tab (`DELETE /api/terminals/{id}`,
+  `DELETE /api/tabs/{terminal}`). The last shell can't be deleted (409). Running shells get
+  SIGHUP, then SIGKILL after 2 seconds for the shell's whole session. The browser asks first
+  when a shell is still running. Websockets of deleted shells close with code 4404 and
+  clients don't reconnect.
+- **Save layout and Download.** `POST /api/layout/save` writes the live layout to the layout
+  file (previous file kept as `.bak`); `GET /api/layout.yaml` downloads it.
+  Browser changes are in memory until saved.
+
+### Fixed
+- The pane add buttons were covered by the terminal and did nothing.
+
+### Upgrading
+Takes effect when the daemon next starts; restarting it ends running shells.
+
 ## v0.6.0
 
 ### Added

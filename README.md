@@ -118,6 +118,18 @@ Once the **STAY** button opens the page:
   **Ctrl-C** always interrupts.
 - **About** (left end of the tab bar) shows the running version, who made STAY and its license.
 - **Switch tabs** with the tab bar. Terminals on hidden tabs keep running and stay connected.
+- **Add tabs and shells.** The **+** at the end of the tab bar adds a tab. The **⇥** and **⤓**
+  buttons on a pane's top-right corner add a shell to its right or below it. The dialog asks
+  for a name, an optional directory and an optional startup command.
+- **Delete shells and tabs.** The **✕** on a pane deletes that shell, and the **✕** that
+  appears when you hover a tab deletes the tab and every shell in it. If a shell is still
+  running something, you are asked to confirm, and then it is hung up (and killed if it
+  ignores that). You can't delete the last shell, so the **✕** is hidden when only one is left.
+  A split left with one shell collapses into it.
+- **Save layout / Download** (right end of the tab bar). Adds and deletes change the running
+  layout only, for every browser, and are lost when the daemon restarts. **Save layout** writes
+  them to the layout file (keeping the previous file as `<name>.bak`); **Download** gives
+  you the current layout as YAML.
 - **Resize splits** by dragging the divider. Sizes and the selected tab are remembered in
   that browser only.
 - **Close the browser whenever you like.** Nothing stops. Your shells, running programs and
@@ -397,6 +409,10 @@ With the Coder module, pass the layout through the module's `layout` input (see 
 [module variations](#variations-each-one-independent)), or put the file at the path above
 yourself. The file is read once, **when the daemon starts**; editing it has no effect until
 the daemon restarts, and a restart ends all running shells.
+
+You can also build a layout in the browser (add and delete tabs and shells), then click **Save
+layout**. It writes to the file the daemon loaded, or to `~/.config/stay/layout.yaml` when
+running on the built-in layout.
 
 ### How the layout works
 

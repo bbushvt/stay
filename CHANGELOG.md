@@ -3,7 +3,7 @@
 Each release's notes are taken from the matching `## vX.Y.Z` section below and published as
 the GitHub release body (see `.github/workflows/release.yml`).
 
-## Unreleased
+## v0.7.0
 
 ### Added
 - **Add tabs and shells from the browser.** A **+** button adds a tab; **⇥** and **⤓** on each
@@ -22,7 +22,10 @@ the GitHub release body (see `.github/workflows/release.yml`).
 - The pane add buttons were covered by the terminal and did nothing.
 
 ### Upgrading
-Takes effect when the daemon next starts; restarting it ends running shells.
+This is a daemon change inside the binary. A running daemon is never restarted by the
+module, so the new version takes effect the next time the daemon starts. Restarting the
+daemon ends running shells. To pin this release, set `ref=v0.7.0` in your template's
+`module "stay"` source.
 
 ## v0.6.0
 

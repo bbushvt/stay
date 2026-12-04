@@ -80,6 +80,8 @@ Rules:
   nothing is lost or duplicated between replay and live (the server snapshots the buffer
   and registers the subscriber under one lock).
 - Server never sends a binary frame before `hello`.
+- Close code `4404` (reason `removed`) means the shell was deleted (see §3a). Clients must
+  not reconnect.
 - Milestone 1 sends `hello` and `exit`; `sync` is specified now but implemented in M2.
 
 ### Why this shape supports a future emulator
@@ -103,6 +105,14 @@ the protocol. Swapping the implementation changes nothing on the wire.
 - `POST /api/layout/save` → `{path}`: writes the live layout to the config file (previous
   file kept as `<path>.bak`; YAML comments are not preserved). `GET /api/layout.yaml`
   downloads the live layout. Browser-added terminals exist only in memory until saved.
+- `DELETE /api/terminals/{id}` → deletes one shell and its pane (a split left with a single
+  child collapses; a tab left empty goes away). `DELETE /api/tabs/{terminal}` → deletes a tab
+  and every shell it shows; the tab is addressed by the id of any terminal it shows. Both
+  return the new layout, require a same-origin `Origin` (403), and answer 404 for an unknown
+  id and 409 when the delete would remove the last shell. Each removed shell is hung up
+  (SIGHUP) and, if still alive after a 2s grace, SIGKILLed, including the PTY's foreground
+  job process group. Sockets attached to a removed shell are closed with code 4404. Deletes
+  are in-memory until `POST /api/layout/save`, like additions.
 
 ## 4. Sessions
 

@@ -21,3 +21,17 @@ export function childSizes(children: Node[]): number[] | undefined {
   const share = unsized ? (100 - set) / unsized : 0;
   return children.map((c) => c.size ?? share);
 }
+
+// Total shells (panes) across all tabs.
+export function shellCount(tabs: Tab[]): number {
+  return tabs.reduce((n, t) => n + paneIds(t.root).length, 0);
+}
+
+// Tab ids are `tab<index>`, so they shift when a tab is removed. Keep the same
+// tab selected, or the neighbour that took the deleted tab's index.
+export function selectAfterTabDelete(activeId: string, deletedIndex: number, newTabCount: number): string {
+  const active = Number(activeId.replace(/^tab/, ""));
+  let next = active > deletedIndex ? active - 1 : active;
+  next = Math.max(0, Math.min(next, newTabCount - 1));
+  return `tab${next}`;
+}

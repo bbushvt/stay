@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 )
@@ -260,11 +261,34 @@ func (s *Session) Close() {
 	}
 }
 
-// Kill force-kills the shell's process group (for shells that ignore SIGHUP).
+// Kill force-kills the shell's process group and the PTY's foreground process
+// group. Interactive shells run jobs in their own group, so a job that ignores
+// SIGHUP would otherwise survive and keep the PTY open.
 func (s *Session) Kill() {
+	// Read the foreground group first: once the shell dies it is gone.
+	fg := s.foregroundPgrp()
 	if s.cmd.Process != nil {
 		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
 	}
+	if fg > 0 {
+		_ = syscall.Kill(-fg, syscall.SIGKILL)
+	}
+}
+
+// foregroundPgrp returns the PTY's foreground process group (TIOCGPGRP), or 0.
+func (s *Session) foregroundPgrp() int {
+	rc, err := s.ptmx.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var pgrp int32
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp)))
+	}); err != nil || errno != 0 {
+		return 0
+	}
+	return int(pgrp)
 }
 
 // startupLine is the text typed into the shell for cfg.Command. With WaitFor

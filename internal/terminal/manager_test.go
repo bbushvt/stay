@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,14 +77,35 @@ func TestRemoveKillsHupIgnoringShell(t *testing.T) {
 	killGrace = 200 * time.Millisecond
 	defer func() { killGrace = old }()
 	m, err := NewManager([]Def{
-		{ID: "a", Config: Config{Shell: "/bin/sh", Dir: t.TempDir(), Command: "trap '' HUP; while :; do sleep 1; done"}},
+		{ID: "a", Config: Config{Shell: "/bin/sh", Dir: t.TempDir(), Command: "trap '' HUP; echo ready-$$; sleep 300"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
 	a, _ := m.Get("a")
-	time.Sleep(300 * time.Millisecond)
+
+	// Wait until the trap is set and the foreground job is about to start.
+	snap, sub := a.Attach()
+	defer sub.Close()
+	got := string(snap)
+	deadline := time.After(3 * time.Second)
+	for !strings.Contains(got, "ready-") {
+		select {
+		case b, ok := <-sub.C:
+			if !ok {
+				t.Fatal("session ended before ready")
+			}
+			got += string(b)
+		case <-deadline:
+			t.Fatalf("no ready marker; got %q", got)
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // let sh fork sleep
+
+	// sleep ignores HUP and, under job control, is in its own process group,
+	// so only a kill of the foreground group can end it. Done closing proves
+	// every PTY slave holder (including that sleep) is gone.
 	m.Remove("a")
 	waitDone(t, a)
 }

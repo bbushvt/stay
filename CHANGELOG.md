@@ -3,6 +3,26 @@
 Each release's notes are taken from the matching `## vX.Y.Z` section below and published as
 the GitHub release body (see `.github/workflows/release.yml`).
 
+## v0.7.1
+
+### Fixed
+- **A STAY tab no longer starves other websockets in Firefox.** Firefox allows one websocket
+  handshake in CONNECTING per server IP, and a tab left open across a workspace stop or
+  restart kept hung handshakes going for minutes, stalling websockets in every other tab on
+  that IP. The client now:
+  - probes `api/layout` over HTTP (3s timeout) before opening any terminal websocket;
+  - closes any websocket still CONNECTING after 5 seconds;
+  - retries with exponential backoff and full jitter, capped at 30 seconds, with only one
+    terminal websocket per tab connecting at a time;
+  - pauses retries while the tab is hidden and resumes when it becomes visible.
+- Panes show "Connecting…" / "Disconnected, retrying in Ns" instead of a blank terminal
+  while the connection is down.
+
+### Upgrading
+Frontend change inside the binary; it takes effect the next time the daemon starts, which
+ends running shells. To pin this release, set `ref=v0.7.1` in your template's
+`module "stay"` source.
+
 ## v0.7.0
 
 ### Added

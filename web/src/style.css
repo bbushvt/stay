@@ -98,6 +98,18 @@ body,
   padding: 4px 12px;
   cursor: pointer;
 }
+.term-disconnected {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #ffcc80;
+  background: rgba(22, 24, 29, 0.92);
+  pointer-events: none;
+}
 .term-toast {
   position: absolute;
   right: 12px;
